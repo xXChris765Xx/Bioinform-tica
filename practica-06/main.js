@@ -57,6 +57,7 @@ let geoDataAppliedToSimulation = false;
 let geoOccurrenceRequestId = 0;
 let geoHotspots = [];
 let geoHotspotsLoading = false;
+const geoOccurrenceCache = new Map();
 
 // ── Visor Three.js: limonero procedural con jerarquía, viento y raycasting ──
 const sceneHost = $('scene');
@@ -904,29 +905,91 @@ function showGeoData(data) {
 
 async function loadGeoOccurrences(speciesId = $('geoSpeciesSelect').value) {
     const requestId = ++geoOccurrenceRequestId;
-    $('geoOccurrenceStatus').textContent = 'Cargando ocurrencias globales de GBIF…';
+    $('geoOccurrenceStatus').textContent = 'Buscando las regiones con más registros GBIF…';
     geoHotspots = [];
     geoHotspotsLoading = true;
     renderGeoHotspots();
     geoGlobe?.setOccurrences([]);
     try {
-        const response = await apiRequest(`/geo/occurrences?speciesId=${encodeURIComponent(speciesId)}`);
+        let response;
+        try {
+            response = await loadGlobalGbifOccurrences(speciesId);
+        } catch (gbifError) {
+            // Keep the local proxy as a fallback when GBIF cannot be reached by the browser.
+            response = await apiRequest(`/geo/occurrences?speciesId=${encodeURIComponent(speciesId)}`);
+            response.source = 'proxy';
+            response.sourceError = gbifError.message;
+        }
         if (requestId !== geoOccurrenceRequestId) return;
         const points = response.points ?? [];
-        geoHotspots = findGeoHotspots(points);
+        const clusters = findGeoHotspots(points);
+        geoHotspots = selectDistinctGeoClusters(clusters, 2, 300);
         geoHotspotsLoading = false;
-        geoGlobe?.setOccurrences(points);
+        geoGlobe?.setOccurrences(selectDistinctGeoClusters(clusters, 30, 70));
         renderGeoHotspots();
         const total = Number(response.count ?? 0).toLocaleString('es-MX');
+        const regions = response.source === 'gbif' ? [...new Set(points.map((point) => point.country).filter(Boolean))].slice(0, 5) : [];
         $('geoOccurrenceStatus').textContent = points.length
-            ? `${points.length} puntos cargados de ${total} registros globales; los focos resumen esta muestra.`
+            ? `${points.length.toLocaleString('es-MX')} observaciones revisadas de ${total} registros${regions.length ? ` · países con más registros: ${regions.join(', ')}` : ''}. No es un censo de árboles.`
             : `GBIF reporta ${total} registros globales, pero no devolvió puntos con coordenadas.`;
     } catch (error) {
         if (requestId !== geoOccurrenceRequestId) return;
         geoHotspotsLoading = false;
         renderGeoHotspots();
-        $('geoOccurrenceStatus').textContent = `No se pudieron precargar los puntos GBIF: ${error.message}`;
+        $('geoOccurrenceStatus').textContent = `No se pudieron cargar los registros GBIF: ${error.message}`;
     }
+}
+
+async function loadGlobalGbifOccurrences(speciesId) {
+    const cached = geoOccurrenceCache.get(String(speciesId));
+    if (cached && Date.now() - cached.savedAt < 6 * 60 * 60 * 1000) return cached.data;
+    const crop = speciesCatalog.find((item) => Number(item.id) === Number(speciesId)) ?? FALLBACK_SPECIES;
+    const base = new URLSearchParams({ scientificName: crop.nombre_cientifico, hasCoordinate: 'true', occurrenceStatus: 'PRESENT' });
+    const searchGbif = async (query) => {
+        const response = await fetch(`https://api.gbif.org/v1/occurrence/search?${query}`);
+        if (!response.ok) throw new Error(`GBIF respondió HTTP ${response.status}`);
+        return response.json();
+    };
+    const facetsQuery = new URLSearchParams(base);
+    facetsQuery.set('facet', 'country');
+    facetsQuery.set('facetLimit', '5');
+    facetsQuery.set('facetMincount', '1');
+    facetsQuery.set('limit', '0');
+    const overview = await searchGbif(facetsQuery);
+    const countryCounts = overview.facets?.find((facet) => facet.field?.toLowerCase() === 'country')?.counts ?? [];
+    const topCountries = countryCounts.slice(0, 5).filter((entry) => /^[A-Z]{2}$/.test(entry.name));
+    const countryPages = await Promise.allSettled(topCountries.map(async (entry) => {
+        const query = new URLSearchParams(base);
+        query.set('country', entry.name);
+        query.set('limit', '300');
+        query.set('offset', '0');
+        return searchGbif(query);
+    }));
+    const records = countryPages.flatMap((result) => result.status === 'fulfilled' ? result.value.results ?? [] : []);
+    if (!records.length) {
+        const fallbackQuery = new URLSearchParams(base);
+        fallbackQuery.set('limit', '300');
+        fallbackQuery.set('offset', '0');
+        const page = await searchGbif(fallbackQuery);
+        records.push(...(page.results ?? []));
+    }
+    const seen = new Set();
+    const points = records.flatMap((record) => {
+        const lat = Number(record.decimalLatitude); const lon = Number(record.decimalLongitude);
+        if (!Number.isFinite(lat) || !Number.isFinite(lon) || lat < -90 || lat > 90 || lon < -180 || lon > 180) return [];
+        const key = record.key ?? `${lat}:${lon}:${record.year ?? ''}`;
+        if (seen.has(key)) return [];
+        seen.add(key);
+        return [{
+            lat, lon, key, year: record.year ?? null,
+            locality: record.locality ?? null,
+            stateProvince: record.stateProvince ?? null,
+            country: record.country ?? null
+        }];
+    });
+    const data = { count: overview.count ?? 0, points, countries: topCountries.map((entry) => entry.name), source: 'gbif' };
+    geoOccurrenceCache.set(String(speciesId), { savedAt: Date.now(), data });
+    return data;
 }
 
 function geoDistanceKm(a, b) {
@@ -938,13 +1001,13 @@ function geoDistanceKm(a, b) {
 }
 
 function findGeoHotspots(points) {
-    const cellDegrees = 2;
+    const cellDegrees = 1;
     const cells = new Map();
     points.forEach((point) => {
         const lat = Number(point.lat); const lon = Number(point.lon);
         if (!Number.isFinite(lat) || !Number.isFinite(lon) || lat < -90 || lat > 90 || lon < -180 || lon > 180) return;
-        const row = Math.min(89, Math.floor((lat + 90) / cellDegrees));
-        const column = Math.min(179, Math.floor((lon + 180) / cellDegrees));
+        const row = Math.min(179, Math.floor((lat + 90) / cellDegrees));
+        const column = Math.min(359, Math.floor((lon + 180) / cellDegrees));
         const key = `${row}:${column}`;
         if (!cells.has(key)) cells.set(key, []);
         cells.get(key).push({ ...point, lat, lon });
@@ -964,19 +1027,28 @@ function findGeoHotspots(points) {
         };
         const representative = records.reduce((best, record) => geoDistanceKm(center, record) < geoDistanceKm(center, best) ? record : best);
         const placeCounts = new Map();
+        const countryCounts = new Map();
         records.forEach((record) => {
             const place = [record.locality, record.stateProvince, record.country].find((value) => typeof value === 'string' && value.trim());
             if (place) placeCounts.set(place.trim(), (placeCounts.get(place.trim()) ?? 0) + 1);
+            if (typeof record.country === 'string' && record.country.trim()) countryCounts.set(record.country.trim(), (countryCounts.get(record.country.trim()) ?? 0) + 1);
         });
-        const place = [...placeCounts].sort((a, b) => b[1] - a[1])[0]?.[0] ?? '';
-        return { lat: representative.lat, lon: representative.lon, count: records.length, place };
+        const region = [...placeCounts].sort((a, b) => b[1] - a[1])[0]?.[0] ?? '';
+        const country = [...countryCounts].sort((a, b) => b[1] - a[1])[0]?.[0] ?? '';
+        const place = region && country && !region.toLowerCase().includes(country.toLowerCase()) ? `${region}, ${country}` : region || country;
+        return { lat: representative.lat, lon: representative.lon, count: records.length, place, country };
     }).sort((a, b) => b.count - a.count);
 
-    const hotspots = [];
-    candidates.forEach((candidate) => {
-        if (hotspots.length < 2 && hotspots.every((hotspot) => geoDistanceKm(hotspot, candidate) >= 300)) hotspots.push(candidate);
+    return candidates;
+}
+
+function selectDistinctGeoClusters(clusters, limit, minDistanceKm) {
+    const selected = [];
+    clusters.forEach((cluster) => {
+        if (cluster.count < 2 || selected.length >= limit) return;
+        if (selected.every((other) => geoDistanceKm(other, cluster) >= minDistanceKm)) selected.push(cluster);
     });
-    return hotspots;
+    return selected;
 }
 
 function renderGeoHotspots() {
@@ -1004,16 +1076,25 @@ function renderGeoHotspots() {
 
 function selectGeoHotspot(index) {
     const hotspot = geoHotspots[index];
-    if (hotspot) loadGeoSite(hotspot.lat, hotspot.lon);
+    if (hotspot) loadGeoSite(hotspot.lat, hotspot.lon, hotspot);
 }
 
-async function loadGeoSite(latitude, longitude) {
+async function loadGeoSite(latitude, longitude, occurrence = null) {
     const lat = Number(latitude); const lon = Number(longitude);
     if (!Number.isFinite(lat) || !Number.isFinite(lon) || lat < -90 || lat > 90 || lon < -180 || lon > 180) {
         $('geoDataStatus').textContent = 'Coordenadas inválidas.'; return;
     }
     $('geoLatitude').value = lat.toFixed(3); $('geoLongitude').value = lon.toFixed(3);
     geoGlobe?.setSite(lat, lon);
+    if (occurrence) {
+        const place = occurrence.place || occurrence.country || 'Zona con registros de la especie';
+        $('geoPlaceTitle').textContent = place;
+        $('geoAreaName').textContent = place;
+        const details = [`${fmtGeo(lat, 3)}° lat, ${fmtGeo(lon, 3)}° lon`];
+        if (occurrence.count) details.push(`${Number(occurrence.count).toLocaleString('es-MX')} observaciones GBIF en el foco`);
+        $('geoAreaDetails').textContent = details.join(' · ');
+        if (occurrence.count) $('geoGbifCount').textContent = Number(occurrence.count).toLocaleString('es-MX');
+    }
     $('geoLoading').hidden = false; $('geoDataStatus').textContent = 'Consultando Open-Meteo, NASA POWER, SoilGrids y GBIF…';
     $('geoSaveAnalysis').disabled = true; $('geoUseSimulation').disabled = true;
     const speciesId = encodeURIComponent($('geoSpeciesSelect').value || '');
@@ -1022,7 +1103,9 @@ async function loadGeoSite(latitude, longitude) {
         showGeoData(data);
     } catch (error) {
         $('geoDataStatus').textContent = error.message === 'Failed to fetch'
-            ? 'No conecta con FlightPHP en 127.0.0.1:8000. Inicia la API; se volverá a intentar automáticamente.'
+            ? occurrence
+                ? 'FlightPHP no responde; se muestran la zona y los registros GBIF disponibles.'
+                : 'No conecta con FlightPHP en 127.0.0.1:8000. Inicia la API; se volverá a intentar automáticamente.'
             : `No se pudo consultar el observatorio: ${error.message}`;
     } finally { $('geoLoading').hidden = true; }
 }

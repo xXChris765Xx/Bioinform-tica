@@ -74,7 +74,7 @@ composer install
 Copy-Item .env.example .env
 ```
 
-Configura las variables de conexión en `api/.env`. Con MySQL iniciado en XAMPP, desde `api/` ejecuta el servidor integrado:
+Configura las variables de conexión en `api/.env`. Inicia **MySQL** desde el panel de XAMPP y después inicia FlightPHP. En Windows puedes abrir `iniciar-api.bat` desde la carpeta del proyecto; también puedes ejecutar desde `api/`:
 
 ```sh
 php -S 127.0.0.1:8000 index.php
@@ -94,15 +94,17 @@ Rutas disponibles:
 | `POST /api/simulaciones/{id}/decisiones` | Guarda una recomendación |
 | `GET /api/reportes/resumen` | Consulta top de biomasa y días hasta primeros frutos |
 | `GET /api/geo/site?lat=...&lon=...&speciesId=...` | Consulta clima, suelo y ocurrencias GBIF para una ubicación; usa caché MySQL |
-| `GET /api/geo/occurrences?speciesId=...` | Precarga 50 puntos GBIF globales de la especie y devuelve el total de registros |
+| `GET /api/geo/occurrences?speciesId=...` | Precarga hasta 100 puntos GBIF globales de la especie y devuelve el total de registros |
 | `POST /api/geo/analyses` | Guarda un análisis geográfico y su relación opcional con simulación/especie |
 | `GET /api/geo/analyses` | Lista los últimos 50 análisis guardados |
 
-El cliente Three.js consume estas rutas con `fetch`. La API usa PDO con consultas preparadas para los valores recibidos. El navegador de desarrollo puede usar `http://127.0.0.1:5500` o `http://localhost:5500`.
+El cliente Three.js consume estas rutas con `fetch`. La API usa PDO con consultas preparadas para los valores recibidos. Live Server puede usar `http://127.0.0.1:5500`, `http://localhost:5500`, `http://127.0.0.1:5501` o `http://localhost:5501`.
 
 ## Cliente Three.js
 
 Abre `index.html` mediante Live Server después de iniciar la API. El selector mantiene Citrus limon como especie enfocada. El panel permite cambiar modelo, clima, riego, nutrientes, pH y parámetros genéticos; iniciar y guardar corridas; recorrer la línea de tiempo para volver a un día guardado y reanudar desde allí; revisar reportes; cargar el historial; exportar CSV o imprimir un reporte en PDF. El visor incluye un espantapájaros junto al limonero. Three.js, OrbitControls y Chart.js se cargan desde CDN.
+
+La capa de ocurrencias GBIF carga directamente los países con más registros de la especie y agrupa sus coordenadas en focos geográficos. Esto permite ver las concentraciones aunque FlightPHP/MySQL no esté disponible; clima, suelo y análisis detallados sí requieren la API local. Los focos representan registros publicados en GBIF, no el conteo real de árboles.
 
 ## Preguntas y respuestas de la Práctica 06
 

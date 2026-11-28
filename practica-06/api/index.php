@@ -11,6 +11,8 @@ $allowedOrigins = array_unique([
     $_ENV['API_ALLOWED_ORIGIN'] ?? (getenv('API_ALLOWED_ORIGIN') ?: 'http://127.0.0.1:5500'),
     'http://127.0.0.1:5500',
     'http://localhost:5500',
+    'http://127.0.0.1:5501',
+    'http://localhost:5501',
 ]);
 if (in_array($origin, $allowedOrigins, true)) {
     header('Access-Control-Allow-Origin: ' . $origin);

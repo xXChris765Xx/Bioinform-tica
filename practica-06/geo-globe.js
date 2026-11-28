@@ -105,8 +105,8 @@ export function createGeoGlobe(host, onSelect) {
         raycaster.setFromCamera(pointer, camera);
         const occurrenceHit = raycaster.intersectObjects(occurrenceTargets, false)[0];
         if (occurrenceHit) {
-            const { latitude, longitude } = occurrenceHit.object.userData.location;
-            onSelect(latitude, longitude);
+            const location = occurrenceHit.object.userData.location;
+            onSelect(location.latitude, location.longitude, location);
             return;
         }
         const hit = raycaster.intersectObject(globe)[0];
@@ -136,14 +136,19 @@ export function createGeoGlobe(host, onSelect) {
     function setOccurrences(occurrences = []) {
         clearGroup(occurrenceGroup);
         occurrenceTargets = [];
-        occurrences.slice(0, 100).forEach((record) => {
+        const maxCount = Math.max(1, ...occurrences.map((record) => Number(record.count) || 1));
+        occurrences.slice(0, 30).forEach((record) => {
             const position = toVector(record.lat, record.lon, RADIUS * 1.012);
+            const density = Math.sqrt((Number(record.count) || 1) / maxCount);
             const halo = new THREE.Sprite(new THREE.SpriteMaterial({ map: glowTexture, color: 0x48ffd4, transparent: true, blending: THREE.AdditiveBlending, depthWrite: false }));
-            halo.position.copy(position); halo.scale.set(.54, .54, 1); occurrenceGroup.add(halo);
-            const point = new THREE.Mesh(new THREE.SphereGeometry(.045, 12, 10), new THREE.MeshBasicMaterial({ color: 0xd5fff4 }));
+            halo.position.copy(position); halo.scale.set(.42 + density * .56, .42 + density * .56, 1); occurrenceGroup.add(halo);
+            const point = new THREE.Mesh(new THREE.SphereGeometry(.028 + density * .035, 12, 10), new THREE.MeshBasicMaterial({ color: 0xd5fff4 }));
             point.position.copy(position); occurrenceGroup.add(point);
-            const target = new THREE.Mesh(new THREE.SphereGeometry(.14, 10, 8), new THREE.MeshBasicMaterial({ transparent: true, opacity: 0, colorWrite: false, depthWrite: false }));
-            target.position.copy(position); target.userData.location = { latitude: Number(record.lat), longitude: Number(record.lon) };
+            const target = new THREE.Mesh(new THREE.SphereGeometry(.13 + density * .07, 10, 8), new THREE.MeshBasicMaterial({ transparent: true, opacity: 0, colorWrite: false, depthWrite: false }));
+            target.position.copy(position); target.userData.location = {
+                latitude: Number(record.lat), longitude: Number(record.lon),
+                count: Number(record.count) || 0, place: record.place ?? '', country: record.country ?? ''
+            };
             occurrenceGroup.add(target); occurrenceTargets.push(target);
         });
     }
