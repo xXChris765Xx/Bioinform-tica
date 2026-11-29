@@ -753,19 +753,22 @@ function renderHistoryOptions(runs) {
         : '<option value="">Todavía no hay corridas guardadas</option>';
 }
 
-function setApiStatus(connected, text) {
+function setApiStatus(connected) {
     apiOnline = connected;
-    $('connectionState').textContent = text;
-    $('connectionDot').parentElement.classList.toggle('connected', connected);
-    $('connectionDot').parentElement.classList.toggle('disconnected', !connected);
+    const indicator = $('connectionIndicator');
+    indicator.classList.toggle('connected', connected);
+    indicator.classList.toggle('disconnected', !connected);
+    const label = connected ? 'API y MySQL conectados' : 'Modo local';
+    indicator.title = label;
+    indicator.setAttribute('aria-label', label);
 }
 
 async function connectApi() {
     try {
         await apiRequest('/health');
-        setApiStatus(true, 'API y MySQL conectados');
+        setApiStatus(true);
     } catch (error) {
-        setApiStatus(false, 'Modo demo · datos precargados');
+        setApiStatus(false);
         console.warn('API no disponible; se mantiene la simulación local.', error);
         speciesCatalog = FALLBACK_SPECIES_CATALOG;
         fillSpeciesSelect($('speciesSelect'), species.id);
@@ -873,7 +876,7 @@ function persistCurrentState() {
         .then(() => apiRequest(`/simulaciones/${targetSimulationId}/mediciones`, { method: 'POST', body: JSON.stringify(payload) }))
         .then(() => refreshHistory())
         .catch((error) => {
-            setApiStatus(false, 'Error guardando datos');
+            setApiStatus(false);
             console.error('No se pudo guardar la medición.', error);
         });
 }
@@ -891,7 +894,7 @@ async function refreshHistory() {
         fillReportHistory(runs);
     } catch (error) {
         console.warn('No se pudo actualizar el historial.', error);
-        setApiStatus(false, 'Modo demo · datos precargados');
+        setApiStatus(false);
         const localRuns = readLocalRuns();
         renderHistoryOptions(localRuns);
         fillReportHistory(localRuns);
@@ -1000,7 +1003,7 @@ async function loadStoredSimulation() {
                 ? { priority: saved.decisiones[0].prioridad, text: saved.decisiones[0].recomendacion }
                 : { priority: 'info', text: 'Corrida cargada; avanza un día para generar una recomendación actualizada.' };
             renderState();
-            setApiStatus(apiOnline, isLocal ? 'Respaldo local cargado' : `Corrida #${id} cargada`);
+            setApiStatus(apiOnline);
         }
     } catch (error) {
         alert(`No se pudo cargar la simulación: ${error.message}`);
@@ -1091,7 +1094,7 @@ async function loadReports() {
         await refreshHistory();
     } catch (error) {
         console.warn('No se pudo cargar el reporte remoto; se usarán los datos locales.', error);
-        setApiStatus(false, 'Modo demo · datos precargados');
+        setApiStatus(false);
         renderLocalReports();
     }
 }
@@ -1127,7 +1130,7 @@ async function beginSimulation() {
             simulationId = await createStoredSimulation();
         } catch (error) {
             console.error('No se pudo crear la simulación en la API.', error);
-            setApiStatus(false, 'Modo demo · datos precargados');
+            setApiStatus(false);
         } finally {
             $('runButton').disabled = false;
         }
@@ -1624,7 +1627,7 @@ setInterval(async () => {
             }
         }
     } catch {
-        if (apiOnline) setApiStatus(false, 'API o MySQL sin conexión');
+        if (apiOnline) setApiStatus(false);
     }
 }, 15000);
 animate();

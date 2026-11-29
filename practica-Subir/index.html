@@ -18,7 +18,9 @@
             <button class="view-tab" data-view="observatory">Observatorio</button>
             <button class="view-tab" data-view="reports">Reportes</button>
         </nav>
-        <div class="connection"><i id="connectionDot"></i><span id="connectionState">Conectando a la API…</span></div>
+        <span id="connectionIndicator" class="connection disconnected" role="img" aria-label="Modo local" title="Modo local">
+            <i id="connectionDot" aria-hidden="true"></i>
+        </span>
     </header>
 
     <main>
