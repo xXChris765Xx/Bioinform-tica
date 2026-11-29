@@ -26,8 +26,9 @@ button { color: inherit; }
 .view-tabs { display: flex; gap: 6px; height: 100%; align-items: center; }
 .view-tab { height: 36px; padding: 0 16px; border: 0; border-radius: 9px; color: var(--muted); background: transparent; cursor: pointer; }
 .view-tab.active { color: var(--text); background: var(--panel-strong); }
-.connection { margin-left: auto; display: flex; align-items: center; padding: 8px 0 8px 12px; }
+.connection { margin-left: auto; display: flex; align-items: center; gap: 8px; padding: 8px 0 8px 12px; font-size: 12px; color: var(--muted); white-space: nowrap; }
 .connection i { width: 9px; height: 9px; border-radius: 50%; background: #e77d70; box-shadow: 0 0 12px currentColor; }
+.connection span { color: var(--muted); }
 .connection.connected i { background: #6bd18a; }
 .connection.disconnected i { background: #e77d70; }
 main { height: calc(100vh - 68px); min-height: 620px; }

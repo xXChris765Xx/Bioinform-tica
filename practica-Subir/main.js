@@ -753,14 +753,14 @@ function renderHistoryOptions(runs) {
         : '<option value="">Todavía no hay corridas guardadas</option>';
 }
 
-function setApiStatus(connected) {
+function setApiStatus(connected, text = connected ? 'API y MySQL conectados' : 'Modo local') {
     apiOnline = connected;
     const indicator = $('connectionIndicator');
     indicator.classList.toggle('connected', connected);
     indicator.classList.toggle('disconnected', !connected);
-    const label = connected ? 'API y MySQL conectados' : 'Modo local';
-    indicator.title = label;
-    indicator.setAttribute('aria-label', label);
+    $('connectionState').textContent = text;
+    indicator.title = text;
+    indicator.setAttribute('aria-label', text);
 }
 
 async function connectApi() {
