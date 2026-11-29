@@ -41,6 +41,7 @@ main { height: calc(100vh - 68px); min-height: 620px; }
 .section-heading h1, .section-heading h2, .reports-header h1 { margin: 4px 0 0; font: 800 21px 'Manrope', sans-serif; letter-spacing: -.02em; }
 .eyebrow { color: var(--green); font-size: 9px; font-weight: 700; letter-spacing: .17em; }
 .species-icon { font-size: 27px; filter: drop-shadow(0 3px 8px rgba(240, 194, 66, .25)); }
+.species-summary { display: block; margin: 6px 0 10px; color: var(--muted); font-size: 10px; line-height: 1.45; }
 .field-label { display: flex; justify-content: space-between; align-items: baseline; margin: 12px 0 6px; color: #c8d5c8; font-size: 11px; }
 .field-label output { color: var(--green); font-weight: 600; }
 input[type="range"] { width: 100%; accent-color: var(--green); margin: 2px 0 5px; }

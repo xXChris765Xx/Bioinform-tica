@@ -68,9 +68,12 @@ La corrida visual comienza con el árbol adulto sin flores ni limones. El modelo
 Importa primero el esquema y luego los datos de ejemplo en MariaDB/MySQL. Con XAMPP, arranca MySQL y ejecuta desde la carpeta del proyecto:
 
 ```sh
-mysql -u root -p < database/schema.sql
-mysql -u root -p < database/seed.sql
+mysql -u root -p -e "CREATE DATABASE IF NOT EXISTS practica05_bioinformatica CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci"
+mysql -u root -p practica05_bioinformatica < database/schema.sql
+mysql -u root -p practica05_bioinformatica < database/seed.sql
 ```
+
+Los scripts no seleccionan ni crean bases automáticamente: así se pueden importar también en un hosting que asigne otro nombre a la base. Selecciona la base correspondiente en phpMyAdmin o indica su nombre con `mysql nombre_base < archivo.sql`.
 
 ## API local
 
@@ -91,6 +94,7 @@ Rutas disponibles:
 
 | Método y ruta | Propósito |
 | --- | --- |
+| `GET /health` | Verifica la API y la conexión MySQL; úsala para comprobar el hosting |
 | `GET /api/health` | Verifica API y conexión MySQL |
 | `GET /api/especies` | Devuelve el catálogo activo |
 | `GET /api/simulaciones` | Lista las últimas simulaciones |
@@ -105,7 +109,15 @@ Rutas disponibles:
 | `POST /api/geo/analyses` | Guarda un análisis geográfico y su relación opcional con simulación/especie |
 | `GET /api/geo/analyses` | Lista los últimos 50 análisis guardados |
 
-El cliente Three.js consume estas rutas con `fetch`. La API usa PDO con consultas preparadas para los valores recibidos. Live Server puede usar `http://127.0.0.1:5500`, `http://localhost:5500`, `http://127.0.0.1:5501` o `http://localhost:5501`.
+### Publicar la base y la API para itch.io
+
+itch.io aloja el ZIP estático del cliente; la API PHP y MySQL deben publicarse en un hosting externo con HTTPS. Crea una base en ese hosting, importa `database/schema.sql` y luego `database/seed.sql`, y configura el `.env` **solo en el servidor de la API** con `DB_HOST`, `DB_PORT`, `DB_NAME`, `DB_USER` y `DB_PASSWORD`. Usa un usuario MySQL dedicado con permisos de lectura/escritura sobre esa base; no incluyas `.env` ni contraseñas en el ZIP.
+
+En el frontend copia `.env.production.example` como `.env.production` y reemplaza el valor por la URL HTTPS pública que termina en `/api`, por ejemplo `https://api.ejemplo.com/api`. La API acepta HTTPS desde `*.itch.zone` y `*.hwcdn.net`; para otro dominio, agrégalo como origen exacto en `API_ALLOWED_ORIGIN`. Antes de subir el juego, comprueba `https://api.ejemplo.com/health`: debe responder JSON con `ok: true` y la conexión MySQL confirmada.
+
+Los comandos de producción son `npm install`, `npm run build` y `npm run package:itch`. El ZIP `itch-html5.zip` deja `index.html` en su raíz. Para probar la salida, ejecuta `npm run preview` y abre la app; si la API no responde, aparece «Modo demo» y las corridas/reportes se conservan en el almacenamiento local de ese navegador (máximo 40 corridas). Ese respaldo no se sincroniza con MySQL ni con otros equipos.
+
+El cliente Three.js consume estas rutas con `fetch`. La API usa PDO con consultas preparadas para los valores recibidos. Vite está habilitado en `http://127.0.0.1:5173`; también puedes usar Live Server en `http://127.0.0.1:5500`, `http://localhost:5500`, `http://127.0.0.1:5501` o `http://localhost:5501`.
 
 ## Puntos GBIF sin conexión
 
@@ -126,7 +138,7 @@ Al seleccionar un foco visible, la interfaz carga primero su ficha local por coo
 
 ## Cliente Three.js
 
-Abre `index.html` mediante Live Server. El selector mantiene Citrus limon como especie enfocada. El panel permite cambiar modelo, clima, riego, nutrientes, pH y parámetros genéticos; iniciar y guardar corridas; recorrer la línea de tiempo para volver a un día guardado y reanudar desde allí; revisar reportes; cargar el historial; exportar CSV o imprimir un reporte en PDF. El visor incluye un espantapájaros junto al limonero. Las bibliotecas Three.js y Chart.js están incluidas en `vendor/`.
+Para desarrollo, instala dependencias con `npm install` y ejecuta `npm run dev` (o abre `index.html` mediante Live Server). El selector mantiene Citrus limon como especie enfocada. El panel permite cambiar modelo, clima, riego, nutrientes, pH y parámetros genéticos; iniciar y guardar corridas; recorrer la línea de tiempo para volver a un día guardado y reanudar desde allí; revisar reportes; cargar el historial; exportar CSV o imprimir un reporte en PDF. El visor incluye un espantapájaros junto al limonero. Las bibliotecas Three.js y Chart.js están incluidas en `vendor/`.
 
 Al abrir Observatorio, la capa carga del JSON local los puntos georreferenciados y agrupa sus coordenadas en focos geográficos. Cada foco visible tiene una ficha climática y de suelo local, sin depender de FlightPHP, MySQL ni conexión a Internet. Consultar coordenadas arbitrarias fuera de esos focos y guardar análisis sí requiere la API y conexión a las fuentes públicas. Los focos representan una muestra de registros publicados en GBIF, no el conteo real de árboles ni la distribución completa.
 

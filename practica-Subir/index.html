@@ -24,9 +24,10 @@
     <main>
         <section id="simulatorView" class="workspace active">
             <aside class="panel left-panel">
-                <div class="section-heading"><div><span class="eyebrow">ESCENARIO</span><h1>Árbol de limón</h1></div><span class="species-icon">🍋</span></div>
+                <div class="section-heading"><div><span class="eyebrow">ESCENARIO</span><h1 id="scenarioTitle">Árbol de limón</h1></div><span id="speciesIcon" class="species-icon">🍋</span></div>
                 <label class="field-label" for="speciesSelect">Especie del catálogo</label>
                 <select id="speciesSelect"><option value="">Cargando Citrus limon…</option></select>
+                <small id="speciesSummary" class="species-summary">Madurez estimada: 1,095 días · 17–28 °C · pH 6.0–7.0</small>
 
                 <div class="control-section">
                     <h2>Modelo y corrida</h2>
@@ -42,7 +43,7 @@
                         <input id="durationInput" type="number" min="7" max="3650" step="7" value="365">
                     </div>
                     <label class="field-label" for="runName">Nombre de la simulación</label>
-                    <input id="runName" type="text" maxlength="120" value="Limonero · riego adecuado">
+                    <input id="runName" type="text" maxlength="120" value="Limonero · escenario de referencia">
                     <div class="button-row">
                         <button id="runButton" class="button primary">▶ Iniciar</button>
                         <button id="restartButton" class="button secondary">Reiniciar</button>
@@ -204,8 +205,8 @@
         </section>
 
         <section id="reportsView" class="reports-view">
-            <div class="reports-header"><div><span class="eyebrow">ANALÍTICA DE CULTIVO</span><h1>Reportes de simulación</h1><p>Resumen persistido en MySQL para apoyar decisiones agronómicas.</p></div><button id="refreshReports" class="button primary">Actualizar reportes</button></div>
-            <div class="report-kpis"><article class="report-card"><span>Especie con mayor eficiencia</span><strong id="efficientSpecies">—</strong><small id="efficiencyValue">Biomasa media: —</small></article><article class="report-card"><span>Días promedio a madurez</span><strong id="maturityAverage">—</strong><small>Según primera medición con frutos</small></article><article class="report-card"><span>Corridas guardadas</span><strong id="runCount">—</strong><small>Persistidas en la base de datos</small></article></div>
+            <div class="reports-header"><div><span class="eyebrow">ANALÍTICA DE CULTIVO</span><h1>Reportes de simulación</h1><p id="reportSourceNote">Consulta MySQL o el respaldo local de este navegador.</p></div><button id="refreshReports" class="button primary">Actualizar reportes</button></div>
+            <div class="report-kpis"><article class="report-card"><span>Especie con mayor eficiencia</span><strong id="efficientSpecies">—</strong><small id="efficiencyValue">Biomasa media: —</small></article><article class="report-card"><span>Días promedio a madurez</span><strong id="maturityAverage">—</strong><small>Según primera medición con frutos</small></article><article class="report-card"><span>Corridas guardadas</span><strong id="runCount">—</strong><small id="runStorageLabel">En espera de datos</small></article></div>
             <section class="report-table-card"><div class="subheading"><h2>Top 5 simulaciones por biomasa</h2><span>biomasa máxima registrada</span></div><div class="table-scroll"><table><thead><tr><th>#</th><th>Simulación</th><th>Especie</th><th>Biomasa máxima</th><th>Frutos</th></tr></thead><tbody id="topRunsBody"><tr><td colspan="5">Carga los reportes para consultar resultados.</td></tr></tbody></table></div></section>
             <section class="report-table-card"><div class="subheading"><h2>Historial de corridas</h2><button id="refreshReportsHistory" class="link-button">Actualizar</button></div><div class="table-scroll"><table><thead><tr><th>Simulación</th><th>Especie</th><th>Modelo</th><th>Estado</th><th>Día</th></tr></thead><tbody id="reportHistoryBody"><tr><td colspan="5">No hay datos cargados.</td></tr></tbody></table></div></section>
         </section>

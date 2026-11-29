@@ -65,29 +65,43 @@ export function calculateStress(environment, nutrients, species) {
     };
 }
 
-function potentialFruitCount(ageDays) {
-    const years = ageDays / 365;
-    if (years < 3) return 0;
-    if (years < 4) return 5 + (years - 3) * 10;
-    if (years < 5) return 20 + (years - 4) * 30;
-    if (years < 6) return 50 + (years - 5) * 30;
-    if (years <= 8) return 100 + (years - 6) * 100;
-    return 300;
+function potentialFruitCount(ageDays, species) {
+    if (species.nombre_cientifico === 'Citrus limon') {
+        const years = ageDays / 365;
+        if (years < 3) return 0;
+        if (years < 4) return 5 + (years - 3) * 10;
+        if (years < 5) return 20 + (years - 4) * 30;
+        if (years < 6) return 50 + (years - 5) * 30;
+        if (years <= 8) return 100 + (years - 6) * 100;
+        return 300;
+    }
+
+    // Rendimientos pedagógicos por planta para los cultivos anuales del catálogo.
+    const maxFruitCount = species.nombre_cientifico === 'Solanum lycopersicum' ? 30
+        : species.nombre_cientifico === 'Phaseolus vulgaris' ? 18 : 24;
+    const maturityDays = Number(species.dias_madurez ?? 90);
+    const productionProgress = clamp((ageDays - maturityDays) / Math.max(30, maturityDays * 0.75), 0, 1);
+    return Math.round(maxFruitCount * productionProgress);
 }
 
-function stageFor(ageDays) {
-    if (ageDays < 21) return 'Germinación';
-    if (ageDays < 183) return 'Plántula';
-    if (ageDays < 1095) return 'Juvenil';
+export function stageFor(ageDays, species = {}) {
+    const maturityDays = Number(species.dias_madurez ?? 1095);
+    const germinationDays = Math.min(21, Math.max(1, maturityDays * 0.12));
+    const seedlingDays = Math.max(germinationDays + 1, Math.min(183, maturityDays * 0.5));
+    if (ageDays < germinationDays) return 'Germinación';
+    if (ageDays < seedlingDays) return 'Plántula';
+    if (ageDays < maturityDays) return 'Juvenil';
     return 'Adulto';
 }
 
-function recommendationFor(state, stress) {
+function recommendationFor(state, stress, species) {
+    const minTemperature = Number(species.temperatura_min_c ?? 17);
+    const maxTemperature = Number(species.temperatura_max_c ?? 28);
     if (state.soilMoisturePct < 30) {
         return { category: 'riego', priority: 'critica', rule: 'hidratacion_menor_30', threshold: 30, observed: state.soilMoisturePct, text: 'Aumentar el riego: la hidratación del suelo bajó del 30 %.' };
     }
     if (state.temperatureC < 0) {
-        return { category: 'temperatura', priority: 'critica', rule: 'riesgo_helada', threshold: 0, observed: state.temperatureC, text: 'Proteger el árbol de la helada; por debajo de 0 °C pueden caer flores y frutos.' };
+        return { category: 'temperatura', priority: 'critica', rule: 'riesgo_helada', threshold: 0, observed: state.temperatureC, text: 'Proteger el cultivo de la helada; por debajo de 0 °C pueden dañarse flores y frutos.' };
     }
     if (state.humidityPct > 80 && state.temperatureC > 20) {
         return { category: 'general', priority: 'aviso', rule: 'riesgo_hongos', threshold: 80, observed: state.humidityPct, text: 'Vigilar hongos: humedad ambiental mayor al 80 % con temperatura sobre 20 °C favorece enfermedades.' };
@@ -95,14 +109,15 @@ function recommendationFor(state, stress) {
     if (state.windKmh > 30) {
         return { category: 'general', priority: 'aviso', rule: 'viento_fuerte', threshold: 30, observed: state.windKmh, text: 'Reducir la exposición al viento; arriba de 30 km/h aumenta el riesgo de caída y daño de ramas.' };
     }
-    if (state.temperatureC < 17 || state.temperatureC > 28) {
-        return { category: 'temperatura', priority: 'aviso', rule: 'temperatura_fuera_optimo', threshold: null, observed: state.temperatureC, text: 'Revisar el microclima: el rango inicial recomendado es 17–28 °C.' };
+    if (state.temperatureC < minTemperature || state.temperatureC > maxTemperature) {
+        return { category: 'temperatura', priority: 'aviso', rule: 'temperatura_fuera_optimo', threshold: null, observed: state.temperatureC, text: `Revisar el microclima: el rango registrado para ${species.nombre_comun ?? 'el cultivo'} es ${minTemperature}–${maxTemperature} °C.` };
     }
     if (stress.nutrients > 20) {
         return { category: 'nutrientes', priority: 'aviso', rule: 'nutrientes_bajos', threshold: 40, observed: Math.min(state.nutrients.N, state.nutrients.P, state.nutrients.K, state.nutrients.Fe), text: 'Revisar N, P, K, hierro y pH; hay indicios de estrés nutricional.' };
     }
-    if (state.ageDays >= 1095 && state.fruits > 0 && state.fruitDevelopment >= 1 && state.healthPct > 70 && stress.total < 15) {
-        return { category: 'cosecha', priority: 'info', rule: 'adulto_sano', threshold: 1095, observed: state.ageDays, text: 'Árbol adulto y en buen estado: inspeccionar los frutos para decidir la cosecha.' };
+    const maturityDays = Number(species.dias_madurez ?? 1095);
+    if (state.ageDays >= maturityDays && state.fruits > 0 && state.fruitDevelopment >= 1 && state.healthPct > 70 && stress.total < 15) {
+        return { category: 'cosecha', priority: 'info', rule: 'adulto_sano', threshold: maturityDays, observed: state.ageDays, text: 'Cultivo adulto y en buen estado: inspeccionar los frutos para decidir la cosecha.' };
     }
     return { category: 'general', priority: 'info', rule: 'condiciones_estables', threshold: null, observed: stress.total, text: 'Mantener las condiciones y seguir observando la evolución.' };
 }
@@ -111,6 +126,7 @@ export function createInitialState(config = {}) {
     const ageDays = Math.max(0, Number(config.initialAgeDays ?? 0));
     const heightCm = Math.max(0, Number(config.initialHeightCm ?? 12));
     const biomassG = Math.max(1, Number(config.initialBiomassG ?? 25));
+    const healthPct = clamp(Number(config.initialHealthPct ?? 90));
     return {
         day: 0,
         ageDays,
@@ -119,7 +135,8 @@ export function createInitialState(config = {}) {
         startHeightCm: heightCm,
         biomassG,
         startBiomassG: biomassG,
-        healthPct: clamp(Number(config.initialHealthPct ?? 90)),
+        healthPct,
+        startHealthPct: healthPct,
         soilMoisturePct: clamp(Number(config.initialSoilMoisturePct ?? 70)),
         flowers: Math.max(0, Number(config.initialFlowers ?? 0)),
         fruits: Math.max(0, Number(config.initialFruits ?? 0)),
@@ -177,33 +194,37 @@ export function stepSimulation(state, environment, species, options = {}) {
     next.leaves = Math.max(2, Math.round(8 + (next.heightCm / maxHeight) * 220 * stressFactor));
     next.branches = Math.max(1, Math.round(3 + (next.heightCm / maxHeight) * 36 * stressFactor));
 
-    const potential = potentialFruitCount(next.ageDays);
+    const potential = potentialFruitCount(next.ageDays, species);
     const reproductiveFactor = clamp(1 - (stress.total / 150), 0, 1);
     const windFactor = Number(environment.windKmh ?? 0) > 30 ? 0.3 : 1;
-    const temperatureFactor = temperature < 17 || temperature > 28 ? 0.5 : 1;
+    const minTemperature = Number(species.temperatura_min_c ?? 17);
+    const maxTemperature = Number(species.temperatura_max_c ?? 28);
+    const temperatureFactor = temperature < minTemperature || temperature > maxTemperature ? 0.5 : 1;
     const targetFruits = Math.round(potential * reproductiveFactor * windFactor * temperatureFactor);
     const waterYieldFactor = next.soilMoisturePct < Number(species.hidratacion_min_pct) ? 0.5 : 1;
-    const daysSinceMaturity = Math.min(next.day, Math.max(0, next.ageDays - Number(species.dias_madurez ?? 1095)));
-    next.fruitDevelopment = clamp((daysSinceMaturity - 28) / 120, 0, 1);
+    const maturityDays = Number(species.dias_madurez ?? 1095);
+    const daysSinceMaturity = Math.min(next.day, Math.max(0, next.ageDays - maturityDays));
+    const fruitDevelopmentDays = Math.max(30, Math.min(120, maturityDays * 0.4));
+    next.fruitDevelopment = clamp((daysSinceMaturity - 28) / fruitDevelopmentDays, 0, 1);
     next.fruitPotential = targetFruits;
     const bloomProgress = clamp(daysSinceMaturity / 18, 0, 1);
     const bloomWindow = Math.sin(Math.PI * bloomProgress);
-    next.flowers = stageFor(next.ageDays) === 'Adulto' && temperatureFactor === 1
+    next.flowers = stageFor(next.ageDays, species) === 'Adulto' && temperatureFactor === 1
         ? Math.round(targetFruits * 0.18 * bloomWindow)
         : 0;
     next.fruits = Math.round(targetFruits * next.fruitDevelopment * waterYieldFactor);
     next.healthPct = clamp(state.healthPct - Math.max(0, stress.total - 15) * 0.015 + (stress.total < 10 ? 0.03 : 0));
-    next.stage = stageFor(next.ageDays);
+    next.stage = stageFor(next.ageDays, species);
     next.stress = stress;
     next.growthPct = clamp(currentTrajectory * 100);
     next.icr = state.biomassG > 0 ? ((next.biomassG - state.biomassG) / state.biomassG) * 100 : 0;
-    next.recommendation = recommendationFor({ ...currentEnvironment, ...next }, stress);
+    next.recommendation = recommendationFor({ ...currentEnvironment, ...next }, stress, species);
     return next;
 }
 
 export function runScenario({ species, environment, model = 'logistico', days = 365, initial = {}, parameters = {} }) {
     let state = createInitialState(initial);
-    const measurements = [{ ...state, stage: stageFor(state.ageDays), growthPct: 0, stress: { water: 0, heat: 0, light: 0, nutrients: 0, humidity: 0, total: 0 } }];
+    const measurements = [{ ...state, stage: stageFor(state.ageDays, species), growthPct: 0, stress: { water: 0, heat: 0, light: 0, nutrients: 0, humidity: 0, total: 0 } }];
     const decisions = [];
     for (let i = 0; i < days; i += 1) {
         state = stepSimulation(state, environment, species, { ...parameters, model });

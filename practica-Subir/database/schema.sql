@@ -1,8 +1,6 @@
 -- Práctica 05: Laboratorio Bioinformático de Cultivo
 -- Compatible con MySQL 8.0+.
-CREATE DATABASE IF NOT EXISTS practica05_bioinformatica
-  CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci;
-USE practica05_bioinformatica;
+-- Selecciona/crea practica05_bioinformatica antes de importar este archivo.
 
 CREATE TABLE IF NOT EXISTS especies (
   id BIGINT UNSIGNED NOT NULL AUTO_INCREMENT PRIMARY KEY,

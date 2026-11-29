@@ -7,14 +7,25 @@ require_once __DIR__ . '/src/geo.php';
 Dotenv\Dotenv::createImmutable(__DIR__)->safeLoad();
 
 $origin = $_SERVER['HTTP_ORIGIN'] ?? '';
-$allowedOrigins = array_unique([
-    $_ENV['API_ALLOWED_ORIGIN'] ?? (getenv('API_ALLOWED_ORIGIN') ?: 'http://127.0.0.1:5500'),
+$configuredOrigins = $_ENV['API_ALLOWED_ORIGIN'] ?? (getenv('API_ALLOWED_ORIGIN') ?: '');
+$allowedOrigins = array_values(array_filter(array_map('trim', explode(',', $configuredOrigins))));
+$allowedOrigins = array_unique(array_merge($allowedOrigins, [
+    'http://127.0.0.1:5173',
+    'http://localhost:5173',
     'http://127.0.0.1:5500',
     'http://localhost:5500',
     'http://127.0.0.1:5501',
     'http://localhost:5501',
-]);
-if (in_array($origin, $allowedOrigins, true)) {
+]));
+$originHost = strtolower((string)parse_url($origin, PHP_URL_HOST));
+$originScheme = strtolower((string)parse_url($origin, PHP_URL_SCHEME));
+$isItchOrigin = $originScheme === 'https' && (
+    $originHost === 'itch.zone'
+    || str_ends_with($originHost, '.itch.zone')
+    || $originHost === 'hwcdn.net'
+    || str_ends_with($originHost, '.hwcdn.net')
+);
+if (in_array($origin, $allowedOrigins, true) || $isItchOrigin) {
     header('Access-Control-Allow-Origin: ' . $origin);
     header('Vary: Origin');
 }
@@ -26,14 +37,16 @@ if ($_SERVER['REQUEST_METHOD'] === 'OPTIONS') {
     exit;
 }
 
-Flight::route('GET /api/health', function () {
+$healthCheck = function () {
     try {
         db()->query('SELECT 1');
         Flight::json(['ok' => true, 'database' => 'MySQL conectado']);
     } catch (Throwable $error) {
         apiError($error);
     }
-});
+};
+Flight::route('GET /health', $healthCheck);
+Flight::route('GET /api/health', $healthCheck);
 
 Flight::route('GET /api/especies', function () {
     try {

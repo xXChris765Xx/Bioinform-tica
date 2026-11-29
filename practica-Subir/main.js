@@ -5,10 +5,17 @@ import { createGeoGlobe } from './geo-globe.js';
 import {
     calculateStress,
     createInitialState,
+    stageFor,
     stepSimulation
 } from './simulation.js';
 
-const API_BASE = 'http://127.0.0.1:8000/api';
+const buildEnv = import.meta.env;
+const configuredApiBase = buildEnv?.VITE_API_BASE_URL?.trim();
+const API_BASE = configuredApiBase
+    ? configuredApiBase.replace(/\/+$/, '')
+    : buildEnv?.PROD ? '' : 'http://127.0.0.1:8000/api';
+const LOCAL_RUNS_KEY = 'biocultivo.simulaciones.v1';
+const LOCAL_RUNS_LIMIT = 40;
 const FALLBACK_SPECIES = {
     id: 1,
     nombre_comun: 'Limonero',
@@ -42,6 +49,42 @@ const FALLBACK_SPECIES_CATALOG = [
     }
 ];
 
+// Perfiles didácticos para que la selección de especie cambie el punto de
+// partida y la representación, además de los parámetros agronómicos del motor.
+const SPECIES_PRESENTATION = {
+    'Citrus limon': {
+        title: 'Árbol de limón', icon: '🍋', fruitName: 'Limón', fruitColor: 0xf2ce43,
+        leafColor: 0x397a3e, fruitGeometry: 'limon', visualHeightCm: 300,
+        initialAgeDays: 1825, initialHeightCm: 250, initialBiomassG: 18000, initialSoilMoisturePct: 75,
+        maxHeightCm: 400, maxBiomassG: 80000
+    },
+    'Solanum lycopersicum': {
+        title: 'Planta de tomate', icon: '🍅', fruitName: 'Tomate', fruitColor: 0xd94c3f,
+        leafColor: 0x477c36, fruitGeometry: 'redondo', visualHeightCm: 110,
+        initialAgeDays: 35, initialHeightCm: 25, initialBiomassG: 180, initialSoilMoisturePct: 70,
+        maxHeightCm: 140, maxBiomassG: 4000
+    },
+    'Phaseolus vulgaris': {
+        title: 'Planta de frijol', icon: '🫘', fruitName: 'Vaina de frijol', fruitColor: 0x6f9d46,
+        leafColor: 0x4c8742, fruitGeometry: 'vaina', visualHeightCm: 100,
+        initialAgeDays: 21, initialHeightCm: 15, initialBiomassG: 90, initialSoilMoisturePct: 70,
+        maxHeightCm: 100, maxBiomassG: 1500
+    }
+};
+
+function speciesPresentation(crop = species) {
+    return SPECIES_PRESENTATION[crop?.nombre_cientifico] ?? {
+        title: crop?.nombre_comun ?? 'Cultivo', icon: '🌱', fruitName: 'Fruto', fruitColor: 0xd94c3f,
+        leafColor: 0x477c36, fruitGeometry: 'redondo', visualHeightCm: 120,
+        initialAgeDays: 30, initialHeightCm: 20, initialBiomassG: 150, initialSoilMoisturePct: 70,
+        maxHeightCm: 150, maxBiomassG: 5000
+    };
+}
+
+function defaultRunName(crop = species) {
+    return `${crop?.nombre_comun ?? 'Cultivo'} · escenario de referencia`;
+}
+
 const $ = (id) => document.getElementById(id);
 const clamp = (value, min = 0, max = 100) => Math.min(max, Math.max(min, value));
 const number = (id) => Number($(id).value);
@@ -51,11 +94,46 @@ function fillSpeciesSelect(select, selectedId) {
     select.innerHTML = speciesCatalog.map((item) => `<option value="${item.id}" ${Number(item.id) === Number(selectedId) ? 'selected' : ''}>${escapeHtml(item.nombre_comun)} · ${escapeHtml(item.nombre_cientifico)}</option>`).join('');
 }
 
+function updateSpeciesPresentation(crop) {
+    const presentation = speciesPresentation(crop);
+    $('scenarioTitle').textContent = presentation.title;
+    $('speciesIcon').textContent = presentation.icon;
+    $('speciesSummary').textContent = `Madurez estimada: ${formatNumber(crop.dias_madurez ?? 1095)} días · ${formatNumber(crop.temperatura_min_c ?? 17)}–${formatNumber(crop.temperatura_max_c ?? 28)} °C · pH ${formatNumber(crop.ph_min ?? 6, 1)}–${formatNumber(crop.ph_max ?? 7, 1)}`;
+    fruitMaterial.color.setHex(presentation.fruitColor);
+    fruits.forEach((fruit, index) => {
+        fruit.geometry = fruitGeometries[presentation.fruitGeometry] ?? lemonGeometry;
+        fruit.userData.name = `${presentation.fruitName} ${index + 1}`;
+        fruit.userData.geometry = presentation.fruitGeometry === 'limon' ? 'LatheGeometry' : 'Esfera';
+        fruit.userData.description = `${presentation.fruitName} estimado; su cantidad depende de la especie, edad y estrés.`;
+    });
+}
+
+function selectSimulationSpecies(crop, { reset = false, updateRunName = false } = {}) {
+    const previousDefaultName = defaultRunName(species);
+    const runNameInput = $('runName');
+    const currentRunName = runNameInput?.value.trim() ?? '';
+    const oldSpeciesPrefix = `${species.nombre_comun} · `;
+    const hasOldSpeciesPrefix = currentRunName.startsWith(oldSpeciesPrefix);
+    const shouldReplaceRunName = runNameInput && (!currentRunName || currentRunName === previousDefaultName || hasOldSpeciesPrefix);
+    species = crop;
+    $('speciesSelect').value = String(crop.id);
+    $('geoSpeciesSelect').value = String(crop.id);
+    $('rateInput').value = Number(crop.r ?? 0.0025).toFixed(4);
+    $('capacityInput').value = Number(crop.capacidad_carga ?? 1).toFixed(1);
+    updateSpeciesPresentation(crop);
+    if (updateRunName && shouldReplaceRunName) {
+        const suffix = hasOldSpeciesPrefix ? currentRunName.slice(oldSpeciesPrefix.length) : 'escenario de referencia';
+        runNameInput.value = `${crop.nombre_comun} · ${suffix || 'escenario de referencia'}`;
+    }
+    if (reset) resetSimulation();
+}
+
 let species = FALLBACK_SPECIES;
 let simulationId = null;
+let localSimulationId = null;
 let simulationRunning = false;
 let viewingHistory = false;
-let state = createInitialState({ initialAgeDays: 1825, initialHeightCm: 250, initialBiomassG: 18000, initialHealthPct: 90, initialSoilMoisturePct: 75 });
+let state = createInitialState({ ...speciesPresentation(FALLBACK_SPECIES), initialHealthPct: 90 });
 let stateHistory = [];
 let chartGrowth = null;
 let chartTimeline = null;
@@ -103,50 +181,107 @@ sunLight.castShadow = true;
 sunLight.shadow.mapSize.set(1024, 1024);
 scene.add(sunLight);
 
+function createGrassTexture() {
+    const size = 384;
+    const canvas = document.createElement('canvas');
+    canvas.width = size;
+    canvas.height = size;
+    const context = canvas.getContext('2d');
+    if (!context) return null;
+
+    let seed = 0x51ac47;
+    const random = () => {
+        seed = (seed * 1664525 + 1013904223) >>> 0;
+        return seed / 0x100000000;
+    };
+    const pixels = context.createImageData(size, size);
+    for (let index = 0; index < pixels.data.length; index += 4) {
+        const grain = (random() - 0.5) * 34;
+        pixels.data[index] = 82 + grain * 0.7;
+        pixels.data[index + 1] = 116 + grain;
+        pixels.data[index + 2] = 48 + grain * 0.45;
+        pixels.data[index + 3] = 255;
+    }
+    context.putImageData(pixels, 0, 0);
+
+    const blades = ['#9db660', '#78984d', '#526f3b', '#b4c66d', '#647d40'];
+    for (let index = 0; index < 6500; index += 1) {
+        const x = random() * size;
+        const y = random() * size;
+        const length = 3 + random() * 11;
+        const lean = (random() - 0.5) * 7;
+        context.globalAlpha = 0.24 + random() * 0.43;
+        context.strokeStyle = blades[Math.floor(random() * blades.length)];
+        context.lineWidth = 0.55 + random() * 0.9;
+        context.beginPath();
+        context.moveTo(x, y);
+        context.quadraticCurveTo(x + lean * 0.45, y - length * 0.58, x + lean, y - length);
+        context.stroke();
+    }
+    context.globalAlpha = 1;
+
+    const texture = new THREE.CanvasTexture(canvas);
+    texture.colorSpace = THREE.SRGBColorSpace;
+    texture.wrapS = THREE.RepeatWrapping;
+    texture.wrapT = THREE.RepeatWrapping;
+    texture.repeat.set(18, 18);
+    texture.anisotropy = Math.min(8, renderer.capabilities.getMaxAnisotropy());
+    return texture;
+}
+
+const grassTexture = createGrassTexture();
 const ground = new THREE.Mesh(
     new THREE.PlaneGeometry(100, 100),
-    new THREE.MeshStandardMaterial({ color: 0x829c57, roughness: 1 })
+    new THREE.MeshStandardMaterial({ color: 0xffffff, map: grassTexture, roughness: 1 })
 );
 ground.rotation.x = -Math.PI / 2;
 ground.position.y = -0.12;
 ground.receiveShadow = true;
 scene.add(ground);
 
-// Orchard rows give the focal tree a citrus grove context.
+// Disperse orchard trees with a fixed seed and a minimum gap, avoiding a grid.
 const orchard = new THREE.Group();
 scene.add(orchard);
 const orchardTrunkMaterial = new THREE.MeshStandardMaterial({ color: 0x765238, roughness: 1 });
 const orchardLeafMaterials = [0x416f3c, 0x4f8042, 0x608a49].map((color) => new THREE.MeshStandardMaterial({ color, roughness: 0.92 }));
-for (let row = -2; row <= 2; row += 1) {
-    for (let col = -3; col <= 3; col += 1) {
-        if (row === 0 && col === 0) continue;
-        const x = col * 5 + ((row + col) % 2) * 1.1;
-        const z = row * 5.2 - 2;
-        const size = 0.63 + ((Math.abs(row * 3 + col) % 4) * 0.055);
-        const tree = new THREE.Group();
-        tree.position.set(x, 0, z);
-        const trunk = new THREE.Mesh(new THREE.CylinderGeometry(0.12 * size, 0.2 * size, 2.2 * size, 8), orchardTrunkMaterial);
-        trunk.position.y = 1.1 * size;
-        trunk.castShadow = true;
-        tree.add(trunk);
-        for (let i = 0; i < 5; i += 1) {
-            const crown = new THREE.Mesh(new THREE.SphereGeometry(0.8 * size, 10, 8), orchardLeafMaterials[i % orchardLeafMaterials.length]);
-            crown.position.set(((i % 3) - 1) * 0.42 * size, (2.2 + Math.floor(i / 3) * 0.48) * size, (i % 2 ? 0.28 : -0.22) * size);
-            crown.scale.set(1.1, 0.82, 0.94);
-            crown.castShadow = true;
-            tree.add(crown);
-        }
-        tree.userData.windPhase = (row + 3) * 0.8 + col * 0.6;
-        orchard.add(tree);
-    }
+let orchardSeed = 0x0b10c017;
+const orchardRandom = () => {
+    orchardSeed = (orchardSeed * 1664525 + 1013904223) >>> 0;
+    return orchardSeed / 0x100000000;
+};
+const orchardPositions = [];
+for (let attempt = 0; orchardPositions.length < 34 && attempt < 5000; attempt += 1) {
+    const x = orchardRandom() * 34 - 17;
+    const z = orchardRandom() * 27 - 13.5;
+    if (Math.hypot(x, z) < 4.6) continue;
+    if (orchardPositions.some((point) => Math.hypot(point.x - x, point.z - z) < 3.8)) continue;
+    orchardPositions.push({ x, z });
 }
+orchardPositions.forEach(({ x, z }, index) => {
+    const size = 0.58 + orchardRandom() * 0.2;
+    const orchardTree = new THREE.Group();
+    orchardTree.position.set(x, 0, z);
+    const orchardTrunk = new THREE.Mesh(new THREE.CylinderGeometry(0.12 * size, 0.2 * size, 2.2 * size, 8), orchardTrunkMaterial);
+    orchardTrunk.position.y = 1.1 * size;
+    orchardTrunk.castShadow = true;
+    orchardTree.add(orchardTrunk);
+    for (let i = 0; i < 5; i += 1) {
+        const crown = new THREE.Mesh(new THREE.SphereGeometry(0.8 * size, 10, 8), orchardLeafMaterials[i % orchardLeafMaterials.length]);
+        crown.position.set(((i % 3) - 1) * 0.42 * size, (2.2 + Math.floor(i / 3) * 0.48) * size, (i % 2 ? 0.28 : -0.22) * size);
+        crown.scale.set(1.1, 0.82, 0.94);
+        crown.castShadow = true;
+        orchardTree.add(crown);
+    }
+    orchardTree.userData.windPhase = orchardRandom() * Math.PI * 2 + index * 0.37;
+    orchard.add(orchardTree);
+});
 
 const tree = new THREE.Group();
 scene.add(tree);
 const clickableParts = [];
 const branchPivots = [];
 const leaves = [];
-const lemons = [];
+const fruits = [];
 const trunkMaterial = new THREE.MeshStandardMaterial({ color: 0x765238, roughness: 0.85 });
 const branchMaterial = new THREE.MeshStandardMaterial({ color: 0x59703a, roughness: 0.82 });
 const leafMaterial = new THREE.MeshStandardMaterial({ color: 0x397a3e, roughness: 0.77, side: THREE.DoubleSide });
@@ -221,6 +356,10 @@ function makeLemonGeometry() {
     return new THREE.LatheGeometry(points, 14);
 }
 const lemonGeometry = makeLemonGeometry();
+const tomatoGeometry = new THREE.SphereGeometry(0.32, 18, 14);
+const beanPodGeometry = new THREE.SphereGeometry(0.34, 14, 10);
+beanPodGeometry.scale(0.32, 1, 0.32);
+const fruitGeometries = { limon: lemonGeometry, redondo: tomatoGeometry, vaina: beanPodGeometry };
 const fruitLocations = [
     [-1.05, 2.92, 0.48], [-0.45, 3.55, 0.72], [0.42, 3.95, 0.66], [1.1, 3.38, 0.48],
     [1.42, 2.9, -0.2], [-1.35, 3.52, -0.2], [0.55, 3.06, -0.62], [-0.25, 4.14, -0.28]
@@ -234,7 +373,7 @@ fruitLocations.forEach(([x, y, z], index) => {
     fruit.castShadow = true;
     fruit.userData = { name: `Limón ${index + 1}`, geometry: 'LatheGeometry', role: 'fruit', description: 'Fruto estimado por el escenario; su cantidad cambia con edad y estrés.' };
     tree.add(fruit);
-    lemons.push(fruit);
+    fruits.push(fruit);
     clickableParts.push(fruit);
 });
 
@@ -308,11 +447,18 @@ function readEnvironment(waterOverride = null) {
 }
 
 function readInitial() {
-    return { initialAgeDays: 1825, initialHeightCm: 250, initialBiomassG: 18000, initialHealthPct: 90, initialSoilMoisturePct: 75, initialFlowers: 0, initialFruits: 0, nutrients: { N: number('nitrogenInput'), P: number('phosphorusInput'), K: number('potassiumInput'), Fe: number('ironInput') } };
+    return {
+        ...speciesPresentation(), initialHealthPct: 90, initialFlowers: 0, initialFruits: 0,
+        nutrients: { N: number('nitrogenInput'), P: number('phosphorusInput'), K: number('potassiumInput'), Fe: number('ironInput') }
+    };
 }
 
 function getModelParameters() {
-    return { r: number('rateInput'), K: number('capacityInput'), t0: Number(species.dias_madurez ?? 1095), maxHeightCm: 400, maxBiomassG: 80000 };
+    const presentation = speciesPresentation();
+    return {
+        r: number('rateInput'), K: number('capacityInput'), t0: Number(species.dias_madurez ?? 1095),
+        maxHeightCm: presentation.maxHeightCm, maxBiomassG: presentation.maxBiomassG
+    };
 }
 
 // ── Three.js ← estado de la simulación ──
@@ -322,14 +468,16 @@ function colorForPlantHealth() {
     if (iron < 40 || nitrogen < 40) return 0xb7a84e;
     if (state.healthPct < 45) return 0x79543b;
     if (state.healthPct < 70) return 0x7f9944;
-    return 0x397a3e;
+    return speciesPresentation().leafColor;
 }
 
 function applyPlantState() {
-    const size = clamp(state.heightCm / 300, 0.22, 1.55);
+    const presentation = speciesPresentation();
+    const size = clamp(state.heightCm / presentation.visualHeightCm, 0.22, 1.55);
     tree.scale.setScalar(size);
-    const mature = state.ageDays >= 1095;
-    const branchGrowth = mature ? 1 : clamp((state.growthPct ?? 0) / 52, 0.12, 1);
+    const maturityDays = Number(species.dias_madurez ?? 1095);
+    const mature = state.ageDays >= maturityDays;
+    const branchGrowth = mature ? 1 : clamp(state.ageDays / maturityDays, 0.12, 1);
     branchPivots.forEach((pivot) => {
         const breeze = frameTime * 1.2 + pivot.userData.windPhase;
         pivot.rotation.z = pivot.userData.baseRotation + Math.sin(breeze) * 0.035 * number('windInput') / 30;
@@ -348,9 +496,9 @@ function applyPlantState() {
         mesh.rotation.z = Math.sin(phase + index) * 0.1;
     });
     const fruitCapacity = Math.max(1, state.fruitPotential ?? 300);
-    const visibleFruitCount = state.fruits > 0 ? Math.min(lemons.length, Math.ceil((state.fruits / fruitCapacity) * lemons.length)) : 0;
+    const visibleFruitCount = state.fruits > 0 ? Math.min(fruits.length, Math.ceil((state.fruits / fruitCapacity) * fruits.length)) : 0;
     const fruitScale = 0.18 + 0.82 * clamp(state.fruitDevelopment ?? 0);
-    lemons.forEach((fruit, index) => {
+    fruits.forEach((fruit, index) => {
         fruit.visible = index < visibleFruitCount;
         fruit.scale.setScalar(fruit.visible ? fruitScale * (0.88 + (index % 3) * 0.06) : 0);
         fruit.rotation.z += Math.sin(frameTime + index) * 0.0005 * number('windInput');
@@ -378,7 +526,7 @@ function renderState({ record = false } = {}) {
     $('partsKpi').textContent = `${formatNumber(state.leaves)} / ${formatNumber(state.branches)}`;
     $('icrKpi').textContent = `${formatNumber(state.icr, 2)} %`;
     $('fruitKpi').textContent = `${formatNumber(state.flowers)} / ${formatNumber(state.fruits)}`;
-    const maturityAge = Number(species.dias_madurez);
+    const maturityAge = Number(species.dias_madurez ?? 1095);
     const daysAfterMaturity = Math.min(state.day, Math.max(0, state.ageDays - maturityAge));
     const harvestDays = state.ageDays < maturityAge
         ? maturityAge - state.ageDays + 148
@@ -408,10 +556,14 @@ function renderState({ record = false } = {}) {
 }
 
 function stageName(ageDays) {
-    if (ageDays < 21) return 'germinación';
-    if (ageDays < 183) return 'plántula';
-    if (ageDays < 1095) return 'juvenil';
-    return 'adulto';
+    return stageFor(ageDays, species);
+}
+
+function fruitDevelopmentFor(day, ageDays, crop = species) {
+    const maturityDays = Number(crop.dias_madurez ?? 1095);
+    const daysSinceMaturity = Math.min(Number(day), Math.max(0, Number(ageDays) - maturityDays));
+    const developmentDays = Math.max(30, Math.min(120, maturityDays * 0.4));
+    return clamp((daysSinceMaturity - 28) / developmentDays, 0, 1);
 }
 
 function initCharts() {
@@ -517,13 +669,88 @@ function seekTimeline(index) {
 
 // ── API REST, persistencia e historial ──
 async function apiRequest(path, options = {}) {
-    const response = await fetch(`${API_BASE}${path}`, {
-        ...options,
-        headers: { ...(options.body ? { 'Content-Type': 'application/json' } : {}), ...(options.headers ?? {}) }
-    });
+    if (!API_BASE) throw new Error('API no configurada para esta publicación.');
+    const { timeoutMs = path.startsWith('/geo/site') || path.startsWith('/geo/occurrences') ? 30000 : 6000, ...fetchOptions } = options;
+    const controller = new AbortController();
+    const timeout = window.setTimeout(() => controller.abort(), timeoutMs);
+    let response;
+    try {
+        response = await fetch(`${API_BASE}${path}`, {
+            ...fetchOptions,
+            signal: controller.signal,
+            headers: { ...(options.body ? { 'Content-Type': 'application/json' } : {}), ...(options.headers ?? {}) }
+        });
+    } finally {
+        window.clearTimeout(timeout);
+    }
     const body = await response.json().catch(() => ({}));
     if (!response.ok) throw new Error(body.error ?? `Error API ${response.status}`);
     return body;
+}
+
+function readLocalRuns() {
+    try {
+        const runs = JSON.parse(localStorage.getItem(LOCAL_RUNS_KEY) ?? '[]');
+        return Array.isArray(runs) ? runs : [];
+    } catch (error) {
+        console.warn('No se pudo leer el historial local.', error);
+        return [];
+    }
+}
+
+function localMeasurement(point) {
+    return {
+        dia: Number(point.day), altura_cm: Number(point.heightCm), biomasa_g: Number(point.biomassG),
+        hojas: Number(point.leaves), ramas: Number(point.branches), flores: Number(point.flowers), frutos: Number(point.fruits),
+        salud_pct: Number(point.healthPct), hidratacion_pct: Number(point.soilMoisturePct),
+        estres_hidrico: Number(point.stress?.water ?? 0), estres_termico: Number(point.stress?.heat ?? 0),
+        estres_luminico: Number(point.stress?.light ?? 0), estres_nutricional: Number(point.stress?.nutrients ?? 0),
+        nutrientes: point.nutrients ?? state.nutrients
+    };
+}
+
+function saveLocalRunSnapshot() {
+    if (!localSimulationId) return false;
+    try {
+        const existing = readLocalRuns().find((run) => run.id === localSimulationId);
+        const sampledPoints = stateHistory.filter((point, index, points) =>
+            index === 0 || point.day % 7 === 0 || index === points.length - 1
+            || (point.fruits > 0 && (points[index - 1]?.fruits ?? 0) <= 0)
+        );
+        const run = {
+            id: localSimulationId,
+            especie_id: existing?.especie_id ?? Number($('speciesSelect').value || species.id),
+            especie: existing?.especie ?? species.nombre_comun,
+            nombre_cientifico: existing?.nombre_cientifico ?? species.nombre_cientifico,
+            nombre: existing?.nombre ?? ($('runName').value.trim() || `Simulación de ${species.nombre_comun}`),
+            modelo: existing?.modelo ?? $('modelSelect').value,
+            estado: state.day >= number('durationInput') ? 'completada' : 'en curso',
+            dia_actual: state.day,
+            dias_planeados: existing?.dias_planeados ?? clamp(number('durationInput'), 7, 3650),
+            condiciones: existing?.condiciones ?? apiConditions(readEnvironment()),
+            parametros: existing?.parametros ?? getModelParameters(),
+            edad_inicial_dias: existing?.edad_inicial_dias ?? Number(state.startAgeDays ?? state.ageDays),
+            altura_inicial_cm: existing?.altura_inicial_cm ?? Number(state.startHeightCm ?? state.heightCm),
+            biomasa_inicial_g: existing?.biomasa_inicial_g ?? Number(state.startBiomassG ?? state.biomassG),
+            salud_inicial_pct: existing?.salud_inicial_pct ?? Number(state.startHealthPct ?? state.healthPct),
+            mediciones: sampledPoints.map(localMeasurement),
+            decisiones: [],
+            creada_en: existing?.creada_en ?? new Date().toISOString()
+        };
+        const runs = readLocalRuns().filter((item) => item.id !== localSimulationId);
+        runs.unshift(run);
+        localStorage.setItem(LOCAL_RUNS_KEY, JSON.stringify(runs.slice(0, LOCAL_RUNS_LIMIT)));
+        return true;
+    } catch (error) {
+        console.warn('No se pudo guardar el respaldo local de la corrida.', error);
+        return false;
+    }
+}
+
+function renderHistoryOptions(runs) {
+    $('historySelect').innerHTML = runs.length
+        ? runs.map((run) => `<option value="${escapeHtml(run.id)}">${String(run.id).startsWith('local:') ? 'LOCAL · ' : ''}${escapeHtml(run.nombre)} · ${escapeHtml(run.especie)} · ${escapeHtml(run.estado)}</option>`).join('')
+        : '<option value="">Todavía no hay corridas guardadas</option>';
 }
 
 function setApiStatus(connected, text) {
@@ -538,27 +765,34 @@ async function connectApi() {
         await apiRequest('/health');
         setApiStatus(true, 'API y MySQL conectados');
     } catch (error) {
-        setApiStatus(false, 'Sin conexión · modo local');
+        setApiStatus(false, 'Modo demo · datos precargados');
         console.warn('API no disponible; se mantiene la simulación local.', error);
+        speciesCatalog = FALLBACK_SPECIES_CATALOG;
+        fillSpeciesSelect($('speciesSelect'), species.id);
+        fillSpeciesSelect($('geoSpeciesSelect'), species.id);
+        updateSpeciesPresentation(species);
+        renderState();
+        refreshHistory();
+        return;
     }
     try {
         const catalog = await apiRequest('/especies');
         if (catalog.length) speciesCatalog = catalog;
         const lemon = catalog.find((item) => item.nombre_cientifico === 'Citrus limon');
         if (lemon) {
-            species = lemon;
             fillSpeciesSelect($('speciesSelect'), lemon.id);
             fillSpeciesSelect($('geoSpeciesSelect'), lemon.id);
-            $('rateInput').value = Number(lemon.r).toFixed(4);
-            $('capacityInput').value = Number(lemon.capacidad_carga).toFixed(1);
+            selectSimulationSpecies(lemon);
         } else {
             $('speciesSelect').innerHTML = `<option value="1">Limonero · Citrus limon (local)</option>`;
             fillSpeciesSelect($('geoSpeciesSelect'), species.id);
+            updateSpeciesPresentation(species);
         }
     } catch {
         speciesCatalog = FALLBACK_SPECIES_CATALOG;
         fillSpeciesSelect($('speciesSelect'), species.id);
         fillSpeciesSelect($('geoSpeciesSelect'), species.id);
+        updateSpeciesPresentation(species);
     }
     renderState();
     refreshHistory();
@@ -631,10 +865,12 @@ function measurementPayload(current) {
 }
 
 function persistCurrentState() {
+    saveLocalRunSnapshot();
     if (!apiOnline || !simulationId) return;
+    const targetSimulationId = simulationId;
     const payload = measurementPayload(state);
     simulationWriteQueue = simulationWriteQueue
-        .then(() => apiRequest(`/simulaciones/${simulationId}/mediciones`, { method: 'POST', body: JSON.stringify(payload) }))
+        .then(() => apiRequest(`/simulaciones/${targetSimulationId}/mediciones`, { method: 'POST', body: JSON.stringify(payload) }))
         .then(() => refreshHistory())
         .catch((error) => {
             setApiStatus(false, 'Error guardando datos');
@@ -643,15 +879,22 @@ function persistCurrentState() {
 }
 
 async function refreshHistory() {
-    if (!apiOnline) return;
+    if (!apiOnline) {
+        const localRuns = readLocalRuns();
+        renderHistoryOptions(localRuns);
+        fillReportHistory(localRuns);
+        return;
+    }
     try {
         const runs = await apiRequest('/simulaciones');
-        $('historySelect').innerHTML = runs.length
-            ? runs.map((run) => `<option value="${run.id}">${escapeHtml(run.nombre)} · ${escapeHtml(run.especie)} · ${run.estado}</option>`).join('')
-            : '<option value="">Todavía no hay corridas guardadas</option>';
+        renderHistoryOptions(runs);
         fillReportHistory(runs);
     } catch (error) {
         console.warn('No se pudo actualizar el historial.', error);
+        setApiStatus(false, 'Modo demo · datos precargados');
+        const localRuns = readLocalRuns();
+        renderHistoryOptions(localRuns);
+        fillReportHistory(localRuns);
     }
 }
 
@@ -672,20 +915,26 @@ function setControlValue(id, value) {
 }
 
 async function loadStoredSimulation() {
-    const id = Number($('historySelect').value);
+    const selectedId = $('historySelect').value;
+    const isLocal = selectedId.startsWith('local:');
+    const id = isLocal ? selectedId : Number(selectedId);
     if (!id) return;
     try {
-        const saved = await apiRequest(`/simulaciones/${id}`);
+        const saved = isLocal
+            ? readLocalRuns().find((run) => run.id === id)
+            : await apiRequest(`/simulaciones/${id}`);
+        if (!saved) throw new Error('La corrida ya no está disponible en este historial.');
         const conditions = parseStoredJson(saved.condiciones);
         const parameters = parseStoredJson(saved.parametros);
-        const storedSpecies = await apiRequest('/especies');
+        const storedSpecies = isLocal ? FALLBACK_SPECIES_CATALOG : await apiRequest('/especies');
         const matchingSpecies = storedSpecies.find((item) => Number(item.id) === Number(saved.especie_id));
         if (matchingSpecies) {
-            species = matchingSpecies;
-            fillSpeciesSelect($('speciesSelect'), species.id);
-            fillSpeciesSelect($('geoSpeciesSelect'), species.id);
+            fillSpeciesSelect($('speciesSelect'), matchingSpecies.id);
+            fillSpeciesSelect($('geoSpeciesSelect'), matchingSpecies.id);
+            selectSimulationSpecies(matchingSpecies);
         }
-        simulationId = id;
+        simulationId = isLocal ? null : id;
+        localSimulationId = isLocal ? id : null;
         simulationRunning = false;
         viewingHistory = false;
         $('runButton').textContent = '▶ Reanudar';
@@ -719,10 +968,11 @@ async function loadStoredSimulation() {
                 biomassG: Number(last.biomasa_g),
                 startBiomassG: Number(saved.biomasa_inicial_g),
                 healthPct: Number(last.salud_pct),
+                startHealthPct: Number(saved.salud_inicial_pct ?? last.salud_pct),
                 soilMoisturePct: Number(last.hidratacion_pct),
                 leaves: Number(last.hojas), branches: Number(last.ramas), flowers: Number(last.flores), fruits: Number(last.frutos),
                 nutrients: typeof last.nutrientes === 'string' ? JSON.parse(last.nutrientes) : (last.nutrientes ?? state.nutrients),
-                fruitDevelopment: clamp((Math.min(Number(last.dia), Math.max(0, Number(saved.edad_inicial_dias) + Number(last.dia) - 1095)) - 28) / 120, 0, 1),
+                fruitDevelopment: fruitDevelopmentFor(Number(last.dia), Number(saved.edad_inicial_dias) + Number(last.dia)),
                 fruitPotential: Math.max(Number(last.frutos), 300),
                 stress: { water: Number(last.estres_hidrico), heat: Number(last.estres_termico), light: Number(last.estres_luminico), nutrients: Number(last.estres_nutricional), total: 0 },
                 stage: stageName(Number(saved.edad_inicial_dias) + Number(last.dia)), growthPct: 100, icr: 0
@@ -734,7 +984,7 @@ async function loadStoredSimulation() {
                 healthPct: Number(measurement.salud_pct), soilMoisturePct: Number(measurement.hidratacion_pct),
                 nutrients: parseStoredJson(measurement.nutrientes ?? conditions.nutrientes),
                 ageDays: Number(saved.edad_inicial_dias) + Number(measurement.dia),
-                fruitDevelopment: clamp((Math.min(Number(measurement.dia), Math.max(0, Number(saved.edad_inicial_dias) + Number(measurement.dia) - 1095)) - 28) / 120, 0, 1),
+                fruitDevelopment: fruitDevelopmentFor(Number(measurement.dia), Number(saved.edad_inicial_dias) + Number(measurement.dia)),
                 fruitPotential: Math.max(Number(measurement.frutos), 300),
                 stage: stageName(Number(saved.edad_inicial_dias) + Number(measurement.dia)), growthPct: 100, icr: 0,
                 stress: {
@@ -750,7 +1000,7 @@ async function loadStoredSimulation() {
                 ? { priority: saved.decisiones[0].prioridad, text: saved.decisiones[0].recomendacion }
                 : { priority: 'info', text: 'Corrida cargada; avanza un día para generar una recomendación actualizada.' };
             renderState();
-            setApiStatus(true, `Corrida #${id} cargada`);
+            setApiStatus(apiOnline, isLocal ? 'Respaldo local cargado' : `Corrida #${id} cargada`);
         }
     } catch (error) {
         alert(`No se pudo cargar la simulación: ${error.message}`);
@@ -759,24 +1009,90 @@ async function loadStoredSimulation() {
 
 function fillReportHistory(runs) {
     $('runCount').textContent = formatNumber(runs.length);
-    $('reportHistoryBody').innerHTML = runs.length ? runs.map((run) => `<tr><td>${escapeHtml(run.nombre)}</td><td>${escapeHtml(run.especie)}</td><td>${escapeHtml(run.modelo)}</td><td>${escapeHtml(run.estado)}</td><td>${formatNumber(run.dia_actual)}</td></tr>`).join('') : '<tr><td colspan="5">No hay corridas guardadas.</td></tr>';
+    $('runStorageLabel').textContent = apiOnline ? 'Corridas guardadas en MySQL' : 'Corridas guardadas en este navegador';
+    $('reportHistoryBody').innerHTML = runs.length ? runs.map((run) => {
+        const local = String(run.id).startsWith('local:');
+        const status = local ? `${run.estado} · local` : run.estado;
+        return `<tr><td>${escapeHtml(run.nombre)}</td><td>${escapeHtml(run.especie)}</td><td>${escapeHtml(run.modelo)}</td><td>${escapeHtml(status)}</td><td>${formatNumber(run.dia_actual)}</td></tr>`;
+    }).join('') : '<tr><td colspan="5">No hay corridas guardadas.</td></tr>';
+}
+
+function renderTopRuns(top) {
+    $('topRunsBody').innerHTML = top.length ? top.map((run, index) => `<tr><td>${index + 1}</td><td>${escapeHtml(run.simulacion)}</td><td>${escapeHtml(run.especie)}</td><td>${formatNumber(run.biomasa_maxima_g)} g</td><td>${formatNumber(run.frutos_maximos)}</td></tr>`).join('') : '<tr><td colspan="5">Aún no hay mediciones para clasificar.</td></tr>';
+}
+
+function renderReportMetrics(report) {
+    $('efficientSpecies').textContent = report.especieMasEficiente?.nombre_comun ?? '—';
+    $('efficiencyValue').textContent = report.especieMasEficiente
+        ? `Biomasa por litro: ${formatNumber(report.especieMasEficiente.gramos_por_litro, 2)} g/L`
+        : 'Se calcula con corridas completadas que registran riego.';
+    $('maturityAverage').textContent = report.diasPromedioMadurez == null ? '—' : `${formatNumber(report.diasPromedioMadurez)} días`;
+}
+
+function summarizeLocalRuns(runs) {
+    const ranked = runs.map((run) => {
+        const measurements = run.mediciones ?? [];
+        return {
+            simulacion: run.nombre,
+            especie: run.especie,
+            biomasa_maxima_g: Math.max(0, ...measurements.map((item) => Number(item.biomasa_g ?? 0))),
+            frutos_maximos: Math.max(0, ...measurements.map((item) => Number(item.frutos ?? 0)))
+        };
+    }).sort((a, b) => b.biomasa_maxima_g - a.biomasa_maxima_g).slice(0, 5);
+
+    const maturityDays = runs
+        .filter((run) => run.estado === 'completada')
+        .map((run) => (run.mediciones ?? []).find((item) => Number(item.frutos) > 0)?.dia)
+        .filter((day) => Number.isFinite(Number(day)))
+        .map(Number);
+
+    const efficiencyBySpecies = new Map();
+    for (const run of runs.filter((item) => item.estado === 'completada')) {
+        const weeklyWater = Number(run.condiciones?.riego_litros_semana ?? 0);
+        const totalWater = weeklyWater * Number(run.dias_planeados ?? 0) / 7;
+        if (totalWater <= 0) continue;
+        const ratios = (run.mediciones ?? []).map((item) => Number(item.biomasa_g ?? 0) / totalWater);
+        if (!ratios.length) continue;
+        const group = efficiencyBySpecies.get(run.especie) ?? { total: 0, count: 0 };
+        group.total += ratios.reduce((sum, ratio) => sum + ratio, 0);
+        group.count += ratios.length;
+        efficiencyBySpecies.set(run.especie, group);
+    }
+    const bestEfficiency = [...efficiencyBySpecies.entries()]
+        .map(([nombre_comun, value]) => ({ nombre_comun, gramos_por_litro: value.total / value.count }))
+        .sort((a, b) => b.gramos_por_litro - a.gramos_por_litro)[0] ?? null;
+
+    return {
+        top5: ranked,
+        diasPromedioMadurez: maturityDays.length ? maturityDays.reduce((sum, day) => sum + day, 0) / maturityDays.length : null,
+        especieMasEficiente: bestEfficiency
+    };
+}
+
+function renderLocalReports() {
+    const localRuns = readLocalRuns();
+    $('reportSourceNote').textContent = 'Modo demo: reportes calculados con corridas guardadas en este navegador. No se comparten con otros equipos.';
+    fillReportHistory(localRuns);
+    const report = summarizeLocalRuns(localRuns);
+    renderTopRuns(report.top5);
+    renderReportMetrics(report);
 }
 
 async function loadReports() {
     if (!apiOnline) {
-        $('topRunsBody').innerHTML = '<tr><td colspan="5">Inicia MySQL y la API para cargar los reportes.</td></tr>';
+        renderLocalReports();
         return;
     }
     try {
         const report = await apiRequest('/reportes/resumen');
-        const top = report.top5 ?? [];
-        $('topRunsBody').innerHTML = top.length ? top.map((run, index) => `<tr><td>${index + 1}</td><td>${escapeHtml(run.simulacion)}</td><td>${escapeHtml(run.especie)}</td><td>${formatNumber(run.biomasa_maxima_g)} g</td><td>${formatNumber(run.frutos_maximos)}</td></tr>`).join('') : '<tr><td colspan="5">Aún no hay mediciones para clasificar.</td></tr>';
-        $('efficientSpecies').textContent = report.especieMasEficiente?.nombre_comun ?? '—';
-        $('efficiencyValue').textContent = report.especieMasEficiente ? `Biomasa por litro: ${formatNumber(report.especieMasEficiente.gramos_por_litro, 2)} g/L` : 'Se calcula con corridas que registran riego.';
-        $('maturityAverage').textContent = report.diasPromedioMadurez == null ? '—' : `${formatNumber(report.diasPromedioMadurez)} días`;
+        $('reportSourceNote').textContent = 'Reportes consultados en la API y MySQL. Si la conexión falla, se muestran las copias locales de este navegador.';
+        renderTopRuns(report.top5 ?? []);
+        renderReportMetrics(report);
         await refreshHistory();
     } catch (error) {
-        $('topRunsBody').innerHTML = `<tr><td colspan="5">Error: ${escapeHtml(error.message)}</td></tr>`;
+        console.warn('No se pudo cargar el reporte remoto; se usarán los datos locales.', error);
+        setApiStatus(false, 'Modo demo · datos precargados');
+        renderLocalReports();
     }
 }
 
@@ -800,6 +1116,10 @@ async function beginSimulation() {
         updateTimelineControls();
     }
     viewingHistory = false;
+    if (!localSimulationId) {
+        localSimulationId = `local:${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
+        saveLocalRunSnapshot();
+    }
     if (apiOnline && !simulationId) {
         $('runButton').disabled = true;
         $('runButton').textContent = 'Guardando…';
@@ -807,6 +1127,7 @@ async function beginSimulation() {
             simulationId = await createStoredSimulation();
         } catch (error) {
             console.error('No se pudo crear la simulación en la API.', error);
+            setApiStatus(false, 'Modo demo · datos precargados');
         } finally {
             $('runButton').disabled = false;
         }
@@ -831,6 +1152,7 @@ function advanceDay() {
     }
     const duration = number('durationInput');
     renderState({ record: true });
+    saveLocalRunSnapshot();
     if (state.day % 7 === 0 || state.day >= duration) {
         persistCurrentState();
     }
@@ -845,6 +1167,7 @@ function resetSimulation() {
     simulationRunning = false;
     viewingHistory = false;
     simulationId = null;
+    localSimulationId = null;
     state = createInitialState(readInitial());
     state.stage = stageName(state.ageDays);
     state.stress = calculateStress({ ...readEnvironment(), soilMoisturePct: state.soilMoisturePct }, state.nutrients, species);
@@ -1167,10 +1490,7 @@ function applyGeoToSimulation() {
     if (!activeGeoData) return;
     geoDataAppliedToSimulation = true;
     const crop = currentGeoSpecies();
-    species = crop;
-    fillSpeciesSelect($('speciesSelect'), crop.id);
-    $('rateInput').value = Number(crop.r ?? 0.0025).toFixed(4);
-    $('capacityInput').value = Number(crop.capacidad_carga ?? 1).toFixed(1);
+    selectSimulationSpecies(crop, { reset: true, updateRunName: true });
     const current = activeGeoData.weather?.current ?? {};
     const temperature = activeGeoData.climate?.annualMeanTempC ?? current.temperature_2m;
     if (temperature != null && Number.isFinite(Number(temperature))) $('temperatureInput').value = String(clamp(Number(temperature), -5, 45));
@@ -1205,11 +1525,7 @@ function bindControls() {
     $('speciesSelect').addEventListener('change', () => {
         const selected = speciesCatalog.find((crop) => Number(crop.id) === Number($('speciesSelect').value));
         if (!selected) return;
-        species = selected;
-        $('geoSpeciesSelect').value = String(selected.id);
-        $('rateInput').value = Number(selected.r ?? 0.0025).toFixed(4);
-        $('capacityInput').value = Number(selected.capacidad_carga ?? 1).toFixed(1);
-        renderState();
+        selectSimulationSpecies(selected, { reset: true, updateRunName: true });
         if (geoGlobe) loadGeoOccurrences(selected.id);
         if (activeGeoData) loadGeoSite(activeGeoData.coordinates.lat, activeGeoData.coordinates.lon);
     });

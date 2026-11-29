@@ -1,5 +1,5 @@
 -- Cargar después de database/schema.sql.
-USE practica05_bioinformatica;
+-- Importa este archivo dentro de la misma base seleccionada para schema.sql.
 
 INSERT INTO especies
   (nombre_comun, nombre_cientifico, descripcion, temperatura_min_c, temperatura_max_c,
