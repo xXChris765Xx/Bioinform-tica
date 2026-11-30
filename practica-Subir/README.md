@@ -1,5 +1,9 @@
 # practica-07-itchio — Publicación del Observatorio Global de Cultivos
 
+- **Integrantes:** Joel Iván Juárez León y Christopher Rebollar Pelayo
+- **Profesor:** José Luis David Bonilla
+- **Institución:** Universidad de Guadalajara · Bioinformática
+
 Continuación del Laboratorio Bioinformático de Cultivo de la Práctica 05. Integra el simulador Three.js con un observatorio 3D que consulta clima (Open-Meteo y NASA POWER), biodiversidad (GBIF) y suelo (SoilGrids) mediante un proxy PHP FlightPHP. Permite explorar coordenadas, revisar idoneidad estimada, comparar ubicaciones, precargar una simulación y guardar análisis geográficos en MySQL.
 
 ## Objetivo y alcance de la práctica
@@ -205,3 +209,55 @@ Se aceptarían trabajos por lotes en una cola, con workers que respeten límites
 ### 14. ¿Qué decisiones reales puede tomar un agrónomo o investigador con esta herramienta que no podía tomar con la Práctica 05?
 
 La Práctica 05 permite explorar escenarios didácticos con condiciones introducidas manualmente. El observatorio añade selección espacial, consulta de clima y suelo, evidencia de ocurrencias, alertas agroclimáticas preliminares y comparación de idoneidad entre sitios. Un agrónomo podría priorizar ubicaciones para visita, identificar dónde revisar disponibilidad de agua o acidez y documentar el análisis vinculado a una simulación. Las decisiones de campo requieren validar los datos y umbrales con mediciones locales.
+
+## Preguntas y respuestas de la Práctica 07
+
+Estas respuestas corresponden a la publicación del Observatorio Global de Cultivos en itch.io. Las cifras de archivos se refieren al paquete generado actualmente; las funciones de publicación que todavía dependen de configurar itch.io o InfinityFree se describen como pasos planeados.
+
+### 1. ¿Qué partes del proyecto se pueden subir a itch.io y cuáles no? ¿Por qué?
+
+Se sube `itch-html5.zip`, que contiene el cliente estático compilado: `index.html`, JavaScript, CSS y los recursos que necesita el juego. El ZIP actual incluye 10 archivos. itch.io sirve contenido estático, así que no ejecuta el backend PHP ni MySQL; `api/` y `database/` se despliegan por separado en un hosting compatible. El ZIP sí incluye copias de algunos recursos estáticos, como el modelo 3D y Chart.js.
+
+### 2. ¿Qué hosting gratuito se eligió para el backend y qué limitaciones tiene?
+
+Se eligió probar InfinityFree porque ofrece hosting PHP y MySQL gratuito. La API tiene configuración CORS para itch.io, pero un hosting compartido todavía puede aplicar filtros anti-bots, demorar o bloquear solicitudes entre dominios y restringir llamadas desde el iframe. Por eso el cliente incluye datos locales para el observatorio y almacenamiento local para corridas e informes cuando la API no responde.
+
+### 3. ¿Cuál es el flujo navegador → itch.io → backend → API externa → caché MySQL → JSON?
+
+El navegador carga el cliente desde el iframe de itch.io. Al consultar un sitio, el cliente envía `fetch` por HTTPS a FlightPHP. El backend valida la solicitud y busca una respuesta vigente en `geo_cache`; si no existe, consulta proveedores como GBIF, NASA POWER, Open-Meteo o SoilGrids mediante cURL, guarda las respuestas en MySQL y devuelve JSON. El cliente usa esos datos para actualizar el observatorio. Las corridas y análisis también pueden guardarse en la base cuando la API está disponible.
+
+### 4. ¿Qué errores de CORS o mixed content se encontraron y cómo se resuelven?
+
+El cliente publicado debe llamar a la API con HTTPS para que el navegador no bloquee la solicitud como mixed content. FlightPHP devuelve `Access-Control-Allow-Origin` solo para orígenes de itch.io, `hwcdn.net`, orígenes locales permitidos o los dominios exactos configurados en `API_ALLOWED_ORIGIN`; no usa `*`. También permite `GET, POST, DELETE, OPTIONS`, acepta `Content-Type` y `Authorization`, y responde `204` a la solicitud previa `OPTIONS`.
+
+### 5. ¿Cómo funciona el modo demo y qué datos locales contiene?
+
+El cliente incluye `assets/gbif-occurrences.json` y `assets/geo-sites.json`, con puntos y fichas de sitios para las tres especies del catálogo: limón, tomate y frijol. Esto permite explorar los focos guardados sin consultar la API. Las consultas geográficas en vivo pueden esperar hasta 30 segundos antes de cancelar; las demás solicitudes a la API usan hasta 6 segundos. Si no hay conexión, las corridas y los reportes se conservan en `localStorage` del navegador, hasta 40 corridas. Las coordenadas fuera de los sitios precargados pueden no tener ficha local.
+
+### 6. ¿Qué optimizaciones se aplicaron al build y cuál es su tamaño?
+
+Vite genera el build de producción con JavaScript y CSS empaquetados, minificados y con nombres versionados. En el build actual, el JavaScript principal ocupa 622,456 bytes, el CSS 14,634 bytes y `itch-html5.zip` ocupa 1,868,443 bytes; el ZIP contiene 10 archivos. No se guardó una medición comparable del proyecto antes del build, así que no se afirma una reducción porcentual.
+
+### 7. ¿Cómo se evita exponer claves de API o contraseñas en el build publicado?
+
+El cliente solo necesita conocer la URL pública de la API; las credenciales de MySQL están en `api/.env`, que no forma parte del ZIP de itch. Los proveedores usados por las consultas geográficas no requieren que el navegador reciba credenciales privadas. Si se agrega una API key en el futuro, debe leerse y usarse desde el backend, nunca desde `main.js` ni desde `.env.production`.
+
+### 8. ¿Qué decisiones de título, portada, etiquetas y descripción ayudan a presentar el proyecto?
+
+La ficha se plantea con el nombre **Observatorio Global de Cultivos**, una portada que muestre el globo 3D y sus marcadores, y una descripción inicial que explique que permite explorar sitios y comparar escenarios A/B de cultivo. Las etiquetas sugeridas son agricultura, ciencia y simulación. La página también debe incluir los créditos del equipo, del profesor y de las herramientas utilizadas.
+
+### 9. ¿Cómo se comporta la aplicación en pantallas pequeñas y en pantalla completa?
+
+El globo y la escena de Three.js observan los cambios de tamaño del contenedor con `ResizeObserver` y ajustan el renderizador y la cámara. La opción de pantalla completa se controla desde la configuración del juego en itch.io; conviene comprobarla en la página publicada además de revisar el tamaño adaptable dentro del cliente.
+
+### 10. ¿Qué observaron dos personas externas al probar el proyecto y qué cambiarían?
+
+En la prueba reportada por el equipo, dos compañeros pudieron girar el globo, pero no descubrieron enseguida que debían seleccionar los marcadores para explorar un sitio. Una mejora útil sería mostrar al inicio una indicación breve, como «Haz clic en un marcador para comenzar».
+
+### 11. ¿Cómo se podría automatizar la publicación con Butler y GitHub Actions?
+
+Se puede añadir un flujo de GitHub Actions que, al recibir cambios en la rama principal, instale las dependencias, ejecute `npm run build` y publique el resultado con Butler. La clave de itch.io se guardaría como secreto de GitHub y el comando subiría `dist/` al canal HTML5. Esta automatización es una mejora propuesta; no está configurada en el proyecto actual.
+
+### 12. ¿Qué ventajas y desventajas tiene itch.io frente a GitHub Pages, Netlify o un hosting propio?
+
+itch.io ofrece una página de proyecto fácil de compartir, con espacio para capturas, descripción y el juego integrado. Como el juego corre dentro de un iframe, las llamadas a un backend externo pueden requerir atención especial a HTTPS, CORS y los filtros del hosting. GitHub Pages y Netlify son opciones directas para servir un frontend estático; un hosting propio da más control sobre frontend y backend, pero requiere administrar el servidor y la base de datos.
