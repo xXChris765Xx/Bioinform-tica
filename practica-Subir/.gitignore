@@ -1,6 +1,8 @@
 node_modules/
 dist/
 itch-html5.zip
+dist-infinityfree-api/
+infinityfree-api.zip
 .env.local
 .env.development.local
 .env.production

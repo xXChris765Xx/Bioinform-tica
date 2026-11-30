@@ -1,4 +1,4 @@
-# Práctica 06 - Geovisualización Global y Datos Reales
+# practica-07-itchio — Publicación del Observatorio Global de Cultivos
 
 Continuación del Laboratorio Bioinformático de Cultivo de la Práctica 05. Integra el simulador Three.js con un observatorio 3D que consulta clima (Open-Meteo y NASA POWER), biodiversidad (GBIF) y suelo (SoilGrids) mediante un proxy PHP FlightPHP. Permite explorar coordenadas, revisar idoneidad estimada, comparar ubicaciones, precargar una simulación y guardar análisis geográficos en MySQL.
 
@@ -116,6 +116,10 @@ itch.io aloja el ZIP estático del cliente; la API PHP y MySQL deben publicarse 
 En el frontend copia `.env.production.example` como `.env.production` y reemplaza el valor por la URL HTTPS pública que termina en `/api`, por ejemplo `https://api.ejemplo.com/api`. La API acepta HTTPS desde `*.itch.zone` y `*.hwcdn.net`; para otro dominio, agrégalo como origen exacto en `API_ALLOWED_ORIGIN`. Antes de subir el juego, comprueba `https://api.ejemplo.com/health`: debe responder JSON con `ok: true` y la conexión MySQL confirmada.
 
 Los comandos de producción son `npm install`, `npm run build` y `npm run package:itch`. El ZIP `itch-html5.zip` deja `index.html` en su raíz. Para probar la salida, ejecuta `npm run preview` y abre la app; si la API no responde, aparece «Modo demo» y las corridas/reportes se conservan en el almacenamiento local de ese navegador (máximo 40 corridas). Ese respaldo no se sincroniza con MySQL ni con otros equipos.
+
+#### InfinityFree
+
+Los pasos específicos para InfinityFree están en `api/INFINITYFREE.md`. El paquete de la API se genera con `powershell -ExecutionPolicy Bypass -File scripts/package-infinityfree-api.ps1`; sube el contenido de `infinityfree-api.zip` a la raíz del dominio indicada por el panel y crea allí `.env` con las credenciales MySQL del proveedor. No reutilices las de XAMPP. La API expone `/health` en la raíz y las rutas `/api/...`; para el build de itch, `VITE_API_BASE_URL` debe terminar en `/api`.
 
 El cliente Three.js consume estas rutas con `fetch`. La API usa PDO con consultas preparadas para los valores recibidos. Vite está habilitado en `http://127.0.0.1:5173`; también puedes usar Live Server en `http://127.0.0.1:5500`, `http://localhost:5500`, `http://127.0.0.1:5501` o `http://localhost:5501`.
 
