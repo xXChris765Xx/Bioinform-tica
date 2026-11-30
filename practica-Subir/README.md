@@ -150,66 +150,6 @@ Para desarrollo, instala dependencias con `npm install` y ejecuta `npm run dev` 
 
 Al abrir Observatorio, la capa carga del JSON local los puntos georreferenciados y agrupa sus coordenadas en focos geográficos. Cada foco visible tiene una ficha climática y de suelo local, sin depender de FlightPHP, MySQL ni conexión a Internet. Consultar coordenadas arbitrarias fuera de esos focos y guardar análisis sí requiere la API y conexión a las fuentes públicas. Los focos representan una muestra de registros publicados en GBIF, no el conteo real de árboles ni la distribución completa.
 
-## Preguntas y respuestas de la Práctica 06
-
-**Alcance y limitaciones:** las APIs, el globo, el ranking, las recomendaciones y el comparador ya están conectados a la aplicación. El índice de idoneidad y el motor de crecimiento siguen siendo aproximaciones educativas. Open-Meteo, NASA POWER, SoilGrids o GBIF pueden fallar o no tener cobertura para una coordenada; la interfaz indica qué proveedor no respondió.
-
-### 1. ¿Qué APIs públicas integraste y por qué las elegiste? ¿Qué tipo de datos aporta cada una?
-
-Se integran GBIF para ocurrencias georreferenciadas de la especie seleccionada; Open-Meteo para condiciones actuales y serie diaria breve; NASA POWER para el resumen climático aproximado de un año en la consulta en vivo; SoilGrids para propiedades de suelo en la consulta en vivo; OpenLandMap para precargar pH superficial y textura del suelo en el archivo local; y OpenStreetMap Nominatim para localidad, región y país aproximados cuando la API está disponible. Clima y suelo describen condiciones del sitio, mientras GBIF muestra registros reportados, no una medida directa de aptitud agrícola.
-
-### 2. ¿Cómo implementaste el proxy PHP para proteger las API keys? Muestra el flujo frontend → FlightPHP → cURL → API externa → MySQL (caché) → JSON.
-
-El frontend solicita `GET /api/geo/site` → FlightPHP valida las coordenadas → el servidor revisa `geo_cache` → si no existe una respuesta vigente, cURL consulta las fuentes públicas → normaliza los valores y guarda cada respuesta con su expiración → FlightPHP devuelve JSON. Nominatim identifica la zona aproximada con geocodificación inversa, cachea la respuesta 30 días y limita las consultas nuevas a una por segundo. La interfaz atribuye a OpenStreetMap los datos de localidad.
-
-### 3. ¿Cómo construiste el globo terráqueo 3D? ¿Usaste three-globe, lithosphere, o lo hiciste desde cero? Explica la proyección de coordenadas.
-
-El globo se construyó con una esfera Three.js, textura Blue Marble de mayor resolución, grilla, atmósfera, estrellas y controles orbitales. Se hizo desde cero para integrarlo a la escena. Para radio `R`, latitud `φ` y longitud `λ` en radianes se usa `x = -R cos(φ) cos(λ)`, `y = R sin(φ)` y `z = R cos(φ) sin(λ)`. El mismo cálculo coloca puntos GBIF y el marcador seleccionado.
-
-### 4. ¿Cómo georreferenciaste los marcadores y las ocurrencias GBIF sobre la esfera?
-
-Al abrir Observatorio se cargan del archivo local hasta 1,500 coordenadas GBIF guardadas para la especie; el globo las agrupa y muestra hasta 30 focos turquesa luminosos. Los focos se pueden seleccionar; el clic consulta clima, suelo y biodiversidad alrededor de esa coordenada. También se puede hacer clic en el globo para explorar cualquier otro sitio. El marcador dorado identifica el sitio consultado. Para actualizar la muestra se ejecuta `node scripts/actualizar-ocurrencias-gbif.mjs` mientras haya conexión.
-
-### 5. ¿Cómo calculas el índice de idoneidad? ¿Qué variables consideraste y con qué pesos?
-
-El servidor calcula un puntaje preliminar de 0 a 100: temperatura 40 %, pH del suelo 35 % y precipitación anual como indicador hídrico 25 %. La temperatura y el pH se comparan con los rangos de la especie del catálogo. GBIF se presenta como contexto y no suma al índice, porque el esfuerzo de muestreo y la ausencia de registros no prueban que un cultivo no pueda crecer allí. Los pesos son iniciales y requieren calibración agronómica antes de interpretar el resultado como recomendación científica.
-
-### 6. ¿Qué reglas de decisión geo-agronómicas implementaste? Da 3 ejemplos con su umbral y recomendación.
-
-El observatorio aplica, entre otras, estas reglas: precipitación anual menor a 400 mm → recomendar riego suplementario; temperatura media mayor a 35 °C → advertir estrés térmico y evaluar variedades tolerantes; pH menor a 5.5 → recomendar análisis local y evaluar encalado; radiación media mayor a 25 MJ/m²/día → revisar estrés hídrico y sombra parcial; cero ocurrencias GBIF → indicar que no hay registros en el área, sin inferir ausencia. El simulador conserva además sus reglas de hidratación, helada, viento y temperatura. Los umbrales requieren ajuste por cultivo y región.
-
-### 7. ¿Cómo manejas el caché de APIs para no exceder los límites de uso? ¿Qué tiempo de expiración usaste?
-
-La tabla MySQL `geo_cache` guarda cada respuesta por proveedor y parámetros normalizados. La expiración configurada es de 1 hora para Open-Meteo, 30 días para NASA POWER, SoilGrids y Nominatim, y 24 horas para GBIF. Además se separan al menos 12 segundos entre consultas nuevas a SoilGrids y al menos un segundo entre consultas a Nominatim, conforme a sus políticas públicas. Los datos de proveedores que fallen se muestran como no disponibles; en esta versión no se sustituye automáticamente una respuesta vencida por una copia antigua.
-
-### 8. ¿Cómo lanzas una simulación de crecimiento usando los datos reales de una ubicación? Describe el flujo completo.
-
-En Observatorio se consulta un sitio y se pulsa **Usar datos en simulación**. La interfaz precarga temperatura anual (o actual si no hay histórico), humedad actual, pH y una estimación de horas de luz a partir de radiación; luego se inicia la corrida habitual. Al crear la simulación, el sitio aplicado se guarda en `analisis_geograficos` y queda vinculado con su ID. Los datos faltantes no se inventan y el motor de crecimiento se mantiene como modelo educativo.
-
-### 9. ¿Cómo funciona el comparador A/B geográfico? ¿Qué métricas comparas y cómo declaras un ganador?
-
-Se guardan dos ubicaciones consultadas como A y B y se comparan con la especie seleccionada. La versión actual compara el índice de idoneidad preliminar y la precipitación anual; declara una diferencia menor a dos puntos como resultado cercano. El ganador del índice es una orientación inicial, no una corrida A/B de las simulaciones de biomasa y frutos.
-
-### 10. ¿Qué dificultades encontraste al integrar datos reales con la simulación procedural? ¿Cómo las resolviste?
-
-La integración combina datos con distintas escalas temporales y algunos proveedores pueden fallar o carecer de cobertura en un punto. Se normalizan las respuestas en FlightPHP, se aplica caché, se valida latitud/longitud y se muestran errores por proveedor sin descartar las demás fuentes. Los datos puntuales se distinguen de los promedios anuales. La simulación procedural conserva su carácter educativo y no se presenta como pronóstico agronómico validado.
-
-### 11. ¿Qué valor añadido aporta el mapa 3D frente a un simple formulario de coordenadas? ¿En qué casos es realmente útil?
-
-El globo permite seleccionar ubicaciones visualmente, explorar la distribución de registros GBIF y comparar regiones separadas sin introducir coordenadas a mano. Para mediciones catastrales o tareas locales de alta precisión, un mapa 2D especializado sería más adecuado; el globo aporta más cuando interesa la exploración global y la distribución espacial.
-
-### 12. Si tuvieras que conectar este observatorio a sensores IoT en tiempo real y a imágenes satelitales (NDVI, Sentinel-2), ¿cómo lo harías?
-
-Se añadiría una ingesta segura de sensores mediante MQTT o HTTP, con identificador, coordenadas, marca de tiempo y validación de cada lectura. Un proceso del servidor guardaría las series temporales y publicaría mediciones recientes al cliente. Para Sentinel-2, un worker consultaría un catálogo compatible con STAC, descargaría escenas disponibles, aplicaría máscara de nubes y calcularía NDVI; el mapa mostraría la fecha y resolución de cada escena. Los sensores describirían el lote en tiempo casi real y los satélites aportarían contexto espacial periódico.
-
-### 13. ¿Cómo escalarías la aplicación para consultar miles de ubicaciones simultáneamente sin saturar las APIs externas? (colas, workers, caché distribuida, etc.)
-
-Se aceptarían trabajos por lotes en una cola, con workers que respeten límites por proveedor, reintentos con espera progresiva y deduplicación de consultas equivalentes. Una caché distribuida como Redis reduciría solicitudes repetidas; MySQL conservaría los análisis y resultados persistentes. También se agruparían puntos por celda espacial, se paginarían ocurrencias y se entregarían resultados parciales mientras terminan los trabajos. Esta arquitectura es una propuesta, no parte de la aplicación actual.
-
-### 14. ¿Qué decisiones reales puede tomar un agrónomo o investigador con esta herramienta que no podía tomar con la Práctica 05?
-
-La Práctica 05 permite explorar escenarios didácticos con condiciones introducidas manualmente. El observatorio añade selección espacial, consulta de clima y suelo, evidencia de ocurrencias, alertas agroclimáticas preliminares y comparación de idoneidad entre sitios. Un agrónomo podría priorizar ubicaciones para visita, identificar dónde revisar disponibilidad de agua o acidez y documentar el análisis vinculado a una simulación. Las decisiones de campo requieren validar los datos y umbrales con mediciones locales.
-
 ## Preguntas y respuestas de la Práctica 07
 
 Estas respuestas corresponden a la publicación del Observatorio Global de Cultivos en itch.io. Las cifras de archivos se refieren al paquete generado actualmente; las funciones de publicación que todavía dependen de configurar itch.io o InfinityFree se describen como pasos planeados.
