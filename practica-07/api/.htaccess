@@ -1,0 +1,14 @@
+RewriteEngine On
+
+# Keep implementation and dependency files out of public URLs.
+RewriteRule ^(?:src|vendor)(?:/|$) - [F,L]
+
+# FlightPHP handles API routes through the front controller.
+RewriteCond %{REQUEST_FILENAME} !-f
+RewriteCond %{REQUEST_FILENAME} !-d
+RewriteRule ^ index.php [QSA,L]
+
+# Never expose credentials or Composer metadata.
+<FilesMatch "^(?:\.env(?:\..*)?|composer\.(?:json|lock))$">
+    Require all denied
+</FilesMatch>
